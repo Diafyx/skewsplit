@@ -9,9 +9,10 @@ distribution.
 > byte the plans of the Python package, with the value codecs, the input
 > checks, JSON as Python reads and writes it, PostgreSQL's array text, and the
 > planner input from PostgreSQL's statistics or from a sample of a column. The
-> command line plans from a stats file. Reading the database stays in the
-> [Python package](https://pypi.org/project/skewsplit/), by design: see ADR
-> 0003 in [`docs/adr`](https://github.com/Diafyx/skewsplit/tree/main/docs/adr).
+> command line plans ranges or hash predicates from a JSON file. Reading the
+> database stays in the [Python package](https://pypi.org/project/skewsplit/),
+> by design: see ADR 0003 in
+> [`docs/adr`](https://github.com/Diafyx/skewsplit/tree/main/docs/adr).
 
 Both implementations follow the same behaviour spec,
 [`spec/SPEC.md`](https://github.com/Diafyx/skewsplit/blob/main/spec/SPEC.md),
@@ -52,13 +53,28 @@ The input is exactly one of:
 - `--pg-stats FILE`, one `pg_stats` row with its table's `reltuples`, as the
   texts PostgreSQL prints (spec section 13);
 - `--sample FILE`, each distinct value of a sample with its number of sampled
-  rows (spec section 14).
+  rows (spec section 14);
+- `--hash FILE`, the column's NULL rows and other rows (spec section 16),
+  which gives hash predicates instead of ranges.
 
-FILE is `-` for standard input. The last two are converted to the first as
-the Python package converts them, and then planned. [The
-spec](https://github.com/Diafyx/skewsplit/blob/main/spec/SPEC.md) has their
-fields, and `spec/fixtures/pg-stats` and `spec/fixtures/sample` have
-examples.
+FILE is `-` for standard input. `--pg-stats` and `--sample` are converted to
+the input of `--stats` as the Python package converts them, and then planned.
+[The spec](https://github.com/Diafyx/skewsplit/blob/main/spec/SPEC.md) has
+their fields, and `spec/fixtures/pg-stats`, `spec/fixtures/sample` and
+`spec/fixtures/hash` have examples.
+
+Hash predicates work for a column of any type, such as `uuid` or `text`, but
+no index can serve them, so every partition reads the whole table. One query
+gives the two counts:
+
+```sql
+SELECT count(*) - count(session_id) AS null_rows, count(session_id) AS non_null_rows FROM sessions;
+```
+
+```sh
+echo '{"column": "session_id", "type": "uuid", "null_rows": 10, "non_null_rows": 1000}' > counts.json
+skewsplit plan --hash counts.json --partitions 16
+```
 
 - `--partitions N` replaces the file's `partitions`, and is needed if the file
   has none, as `skewsplit stats` writes it without `--partitions`.

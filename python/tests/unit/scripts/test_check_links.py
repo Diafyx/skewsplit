@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import socket
 import threading
+import urllib.error
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
@@ -80,12 +84,19 @@ def test_local_links_must_exist_and_anchors_must_match(tree: Path) -> None:
 
 
 class Handler(BaseHTTPRequestHandler):
+    # The paths requested so far, for /flaky to answer 503 only the first time.
+    requested: ClassVar[list[str]] = []
+
     def do_HEAD(self) -> None:
         codes = {"/ok": 200, "/gone": 404, "/nohead": 405, "/busy": 429, "/broken": 500}
+        codes.update({"/down": 503, "/gateway": 502, "/slow": 504})
+        codes["/flaky"] = 503 if self.path not in self.requested else 200
+        self.requested.append(self.path)
         self.send_response(codes.get(self.path, 404))
         self.end_headers()
 
     def do_GET(self) -> None:
+        self.requested.append(self.path)
         self.send_response(200 if self.path == "/nohead" else 404)
         self.end_headers()
 
@@ -93,7 +104,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Forget the requests so far, and record the waits before a retry instead of waiting."""
+    Handler.requested = []
+    waited: list[float] = []
+    monkeypatch.setattr(check_links, "sleep", waited.append)
+    return waited
+
+
+# One server for the module: stopping one takes half a second.
+@pytest.fixture(scope="module")
 def server() -> Iterator[str]:
     httpd = HTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
@@ -111,11 +132,51 @@ def server() -> Iterator[str]:
         ("/busy", None),
         ("/gone", "HTTP 404"),
         ("/broken", "HTTP 500"),
+        ("/flaky", None),
+        ("/down", "HTTP 503"),
+        ("/gateway", "HTTP 502"),
+        ("/slow", "HTTP 504"),
     ],
 )
 def test_external_links(server: str, path: str, problem: str | None) -> None:
     result = check_links.check_external(server + path)
     assert result is None if problem is None else problem in (result or "")
+
+
+@pytest.mark.parametrize(
+    ("path", "requests"),
+    [("/ok", 1), ("/gone", 2), ("/broken", 1), ("/flaky", 2), ("/down", 2), ("/slow", 2)],
+)
+def test_only_a_server_that_is_briefly_down_is_asked_again(
+    server: str, waits: list[float], path: str, requests: int
+) -> None:
+    # /gone takes a HEAD and then a GET, because some servers refuse a HEAD.
+    check_links.check_external(server + path)
+    assert Handler.requested.count(path) == requests
+    assert waits == ([check_links.RETRY_DELAY] if path in {"/flaky", "/down", "/slow"} else [])
+
+
+@pytest.mark.parametrize(
+    "error",
+    [socket.timeout("timed out"), urllib.error.URLError(socket.timeout("timed out"))],
+)
+def test_a_link_that_does_not_answer_in_time_is_asked_again(
+    monkeypatch: pytest.MonkeyPatch, waits: list[float], error: OSError
+) -> None:
+    answers: list[OSError | None] = [error, error, error, None]
+
+    def urlopen(*_args: object, **_kwargs: object) -> object:
+        answer = answers.pop(0)
+        if answer:
+            raise answer
+        return nullcontext(SimpleNamespace(status=200))
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    assert check_links.check_external("http://example.invalid/") == (
+        f"http://example.invalid/: {check_links.NO_ANSWER}"
+    )
+    assert check_links.check_external("http://example.invalid/") is None
+    assert waits == [check_links.RETRY_DELAY] * 2
 
 
 def test_unreachable_hosts_are_reported() -> None:

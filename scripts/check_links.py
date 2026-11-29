@@ -4,17 +4,21 @@ Usage: python scripts/check_links.py [--external] FILE...
 
 Relative links must point to an existing file, and ``#anchors`` must match a
 heading in the target Markdown file. With ``--external``, http(s) links are
-requested as well. Links inside code spans and fenced code blocks are ignored.
+requested as well, and one whose server is briefly down, or does not answer in
+time, is requested once more a few seconds later. Links inside code spans and
+fenced code blocks are ignored.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import socket
 import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from time import sleep
 from urllib.parse import unquote, urlsplit
 
 TIMEOUT = 15
@@ -23,6 +27,12 @@ HTTP_ERROR = 400
 RETRY_WITH_GET = frozenset({403, 404, 405, 501})
 # Rate limited: the page exists.
 TOO_MANY_REQUESTS = 429
+# A server that is briefly down or overloaded, such as github.com answering 503
+# for a page that exists: the link is requested once more, RETRY_DELAY seconds
+# later, as is one that gave no answer within TIMEOUT seconds.
+RETRY_LATER = frozenset({502, 503, 504})
+RETRY_DELAY = 5
+NO_ANSWER = f"no answer within {TIMEOUT} seconds"
 USER_AGENT = "skewsplit-link-check"
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _CODE_SPAN = re.compile(r"(`+).+?\1")
@@ -94,15 +104,28 @@ def _status(url: str, method: str) -> int | str:
     except urllib.error.HTTPError as error:
         error.close()
         return error.code
-    except (urllib.error.URLError, TimeoutError) as error:
-        return str(error)
+    except OSError as error:
+        # A timeout while connecting comes wrapped in a URLError, one while
+        # reading the answer as it is. socket.timeout is TimeoutError from
+        # Python 3.10, but a class of its own on 3.9.
+        reason = error.reason if isinstance(error, urllib.error.URLError) else error
+        return NO_ANSWER if isinstance(reason, socket.timeout) else str(error)
+
+
+def _answer(url: str) -> int | str:
+    """Return the status of a link, with a GET if the server refuses a HEAD."""
+    status = _status(url, "HEAD")
+    if status in RETRY_WITH_GET:
+        status = _status(url, "GET")
+    return status
 
 
 def check_external(url: str) -> str | None:
     """Return a problem with an http(s) link, or None if it answers."""
-    status = _status(url, "HEAD")
-    if status in RETRY_WITH_GET:
-        status = _status(url, "GET")
+    status = _answer(url)
+    if status in RETRY_LATER or status == NO_ANSWER:
+        sleep(RETRY_DELAY)
+        status = _answer(url)
     if isinstance(status, str):
         return f"{url}: {status}"
     if status < HTTP_ERROR or status == TOO_MANY_REQUESTS:

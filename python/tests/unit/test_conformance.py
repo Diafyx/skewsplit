@@ -177,15 +177,17 @@ def cli_inputs() -> list[tuple[str, str | None, object, Callable[[object], Plan]
 def cli_outputs() -> dict[str, Any]:
     """What ``skewsplit plan`` prints for each of ``cli_inputs``, without the last line break.
 
-    For an input that cannot be converted or planned, the case has the error
-    line after ``skewsplit: `` instead.
+    A case with an option leaves out its input, which the Rust test reads
+    from the fixture of the same name. For an input that cannot be converted
+    or planned, the case has the error line after ``skewsplit: `` instead.
     """
     cases = []
     for name, option, data, planner in cli_inputs():
         case: dict[str, Any] = {"name": name}
-        if option is not None:
+        if option is None:
+            case["input"] = data
+        else:
             case["option"] = option
-        case["input"] = data
         try:
             result = planner(data)
         except SpecError as error:

@@ -337,8 +337,9 @@ fn plan_on_the_command_line(option: &str, input: &str, format: &str) -> Output {
 /// format, and `test_conformance.py` checks that it is up to date. A case's
 /// `option` is how the Rust command line reads its input, `--stats` if it has
 /// none: `--pg-stats` and `--sample` convert it as Python does before it is
-/// planned. The Rust command line must print the same, byte for byte, or the
-/// same error line.
+/// planned. A case with an option has no `input`: it is that of the fixture
+/// of the same name. The Rust command line must print the same, byte for
+/// byte, or the same error line.
 #[test]
 fn the_command_line_prints_what_python_prints() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/python-outputs.json");
@@ -348,6 +349,7 @@ fn the_command_line_prints_what_python_prints() {
         .iter()
         .map(|case| case.get("name").and_then(Value::as_str).unwrap())
         .collect();
+    let mut inputs = Vec::new();
     for folder in ["", "pg-stats", "sample"] {
         for fixture in fixtures(folder) {
             let name = if folder.is_empty() {
@@ -356,12 +358,20 @@ fn the_command_line_prints_what_python_prints() {
                 format!("{folder}/{}", fixture.name)
             };
             assert!(names.contains(&name.as_str()), "{name}");
+            inputs.push((name, fixture.input));
         }
     }
     let (mut plans, mut errors, mut converted) = (0, 0, 0);
     for (case, name) in cases.iter().zip(names) {
         let option = case.get("option").and_then(Value::as_str);
-        let input = case.get("input").unwrap().to_json(None).unwrap();
+        let input = match case.get("input") {
+            Some(input) => input,
+            None => inputs
+                .iter()
+                .find_map(|(fixture, input)| (fixture == name).then_some(input))
+                .unwrap(),
+        };
+        let input = input.to_json(None).unwrap();
         for format in FORMATS {
             let output = plan_on_the_command_line(option.unwrap_or("--stats"), &input, format);
             let (stdout, stderr) = (

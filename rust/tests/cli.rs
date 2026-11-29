@@ -6,8 +6,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use skewsplit::error::SpecError;
+use skewsplit::json::{self, Value};
+use skewsplit::pgstats::from_pg_stats;
+use skewsplit::planner::plan;
+use skewsplit::sample::from_sample;
+
 const USAGE: &str = "\
-usage: skewsplit plan --stats FILE [--partitions N] [--format {text,json,pyspark,scala}]
+usage: skewsplit plan (--stats | --pg-stats | --sample) FILE [--partitions N]
+                      [--format {text,json,pyspark,scala}]
        skewsplit --version
 ";
 
@@ -15,6 +22,8 @@ usage: skewsplit plan --stats FILE [--partitions N] [--format {text,json,pyspark
 const STATS: &str = r#"{"column": "customer_id", "type": "int4", "null_rows": 100,
   "mcv": [{"value": "7", "rows": 60}, {"value": "42", "rows": 500}],
   "histogram": {"bounds": ["1", "250", "500", "750", "1000"], "rows": 400}}"#;
+
+const NO_INPUT: &str = "plan needs --stats FILE, --pg-stats FILE or --sample FILE";
 
 const SUMMARY: &str = "customer_id (int4): 1060 estimated rows, 4 of 4 partitions plus one for NULL, skew score 1.887\n";
 
@@ -91,7 +100,7 @@ fn help_prints_the_options_and_exit_codes() {
         for line in [
             "\nThe output contains real values from the column: treat it like the data.\n",
             "\n  2  the command line is wrong\n",
-            "\n  3  the stats cannot be read, or the column cannot be planned\n",
+            "\n  3  the input cannot be read, or the column cannot be planned\n",
         ] {
             assert!(help.contains(line), "{line}");
         }
@@ -110,8 +119,8 @@ fn a_wrong_command_line_is_a_usage_error() {
             &["--version", "--version"],
             "--version takes no arguments, not '--version'",
         ),
-        (&["plan"], "plan needs --stats FILE"),
-        (&["plan", "--partitions", "4"], "plan needs --stats FILE"),
+        (&["plan"], NO_INPUT),
+        (&["plan", "--partitions", "4"], NO_INPUT),
         (&["plan", "--stats"], "--stats needs a value"),
         (
             &["plan", "--stats", "--format", "json"],
@@ -121,6 +130,23 @@ fn a_wrong_command_line_is_a_usage_error() {
             &["plan", "--stats", "a", "--stats", "b"],
             "--stats is given twice",
         ),
+        (
+            &["plan", "--sample=a", "--sample", "b"],
+            "--sample is given twice",
+        ),
+        (
+            &["plan", "--stats", "a", "--pg-stats", "b"],
+            "--pg-stats cannot be given with --stats",
+        ),
+        (
+            &["plan", "--pg-stats=a", "--sample=b"],
+            "--sample cannot be given with --pg-stats",
+        ),
+        (
+            &["plan", "--sample", "a", "--partitions", "2", "--stats", "b"],
+            "--stats cannot be given with --sample",
+        ),
+        (&["plan", "--pg-stats"], "--pg-stats needs a value"),
         (
             &["plan", "--stats", "a", "--format", "json", "--format=text"],
             "--format is given twice",
@@ -242,6 +268,93 @@ fn plan_reads_the_stats_from_a_file_or_standard_input() {
         STATS.as_bytes(),
     );
     assert_eq!(success(&output), report);
+}
+
+/// A conversion of the library, from an input of spec section 13 or 14 to
+/// the planner input of section 1.
+type Conversion = fn(&Value) -> Result<Value, SpecError>;
+
+/// The option, fixture folder and conversion of each input besides `--stats`.
+const CONVERTED: [(&str, &str, Conversion); 2] = [
+    ("--pg-stats", "pg-stats", from_pg_stats),
+    ("--sample", "sample", from_sample),
+];
+
+/// The input of `basic.json` in a folder of `spec/fixtures/`.
+fn basic_input(folder: &str) -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../spec/fixtures")
+        .join(folder)
+        .join("basic.json");
+    let fixture = json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    fixture.get("input").unwrap().clone()
+}
+
+/// The report that the library writes for the converted input.
+fn report_of(data: &Value, convert: Conversion) -> String {
+    format!("{}\n", plan(&convert(data).unwrap()).unwrap().report())
+}
+
+#[test]
+fn plan_reads_statistics_or_a_sample_from_a_file_or_standard_input() {
+    for (option, folder, convert) in CONVERTED {
+        let mut data = basic_input(folder);
+        let text = data.to_json(None).unwrap();
+        let path = file(&format!("{folder}.json"), text.as_bytes());
+        let output = run(&[OsStr::new("plan"), OsStr::new(option), path.as_os_str()]);
+        assert_eq!(success(&output), report_of(&data, convert), "{option}");
+        // The option replaces the file's partitions here too.
+        let output = run_with_input(&["plan", option, "-", "--partitions=2"], text.as_bytes());
+        if let Value::Object(object) = &mut data {
+            object.insert("partitions", Value::from(2));
+        }
+        let report = report_of(&data, convert);
+        assert!(
+            report.contains(" of 2 partitions plus one for NULL,"),
+            "{report}"
+        );
+        assert_eq!(success(&output), report, "{option}");
+    }
+}
+
+#[test]
+fn statistics_or_a_sample_that_cannot_be_converted_are_invalid() {
+    for (option, folder, convert) in CONVERTED {
+        let mut data = basic_input(folder);
+        if let Value::Object(object) = &mut data {
+            object.insert("column", Value::from(""));
+        }
+        let error = convert(&data).unwrap_err();
+        let output = run_with_input(
+            &["plan", option, "-"],
+            data.to_json(None).unwrap().as_bytes(),
+        );
+        let expected = format!("skewsplit: {}: {error}\n", error.code());
+        assert_eq!(failure(&output), (Some(3), expected.as_str()), "{option}");
+        // The planner input of section 1 is not the input of section 13 or 14.
+        let output = run_with_input(
+            &["plan", option, "-", "--partitions", "4"],
+            STATS.as_bytes(),
+        );
+        let (code, stderr) = failure(&output);
+        assert_eq!(code, Some(3), "{option}");
+        assert!(stderr.starts_with("skewsplit: invalid_input: "), "{stderr}");
+    }
+    let missing = Path::new(env!("CARGO_TARGET_TMPDIR")).join("missing.json");
+    let error = std::fs::read(&missing).unwrap_err();
+    for (option, name) in [("--pg-stats", "pg_stats"), ("--sample", "sample")] {
+        let output = run(&[OsStr::new("plan"), OsStr::new(option), missing.as_os_str()]);
+        let expected = format!(
+            "skewsplit: cannot read the {name} file {}: {error}\n",
+            missing.display()
+        );
+        assert_eq!(failure(&output), (Some(3), expected.as_str()));
+        let output = run_with_input(&["plan", option, "-"], b"nope");
+        let expected = format!(
+            "skewsplit: the {name} on standard input is not JSON: Expecting value: line 1 column 1 (char 0)\n"
+        );
+        assert_eq!(failure(&output), (Some(3), expected.as_str()));
+    }
 }
 
 #[test]

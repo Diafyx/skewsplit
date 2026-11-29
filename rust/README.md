@@ -46,7 +46,20 @@ skewsplit stats --table orders --column customer_id > stats.json  # the Python p
 skewsplit plan --stats stats.json --partitions 8 --format pyspark
 ```
 
-- `--stats FILE` is the file, or `-` for standard input.
+The input is exactly one of:
+
+- `--stats FILE`, the distribution of spec section 1;
+- `--pg-stats FILE`, one `pg_stats` row with its table's `reltuples`, as the
+  texts PostgreSQL prints (spec section 13);
+- `--sample FILE`, each distinct value of a sample with its number of sampled
+  rows (spec section 14).
+
+FILE is `-` for standard input. The last two are converted to the first as
+the Python package converts them, and then planned. [The
+spec](https://github.com/Diafyx/skewsplit/blob/main/spec/SPEC.md) has their
+fields, and `spec/fixtures/pg-stats` and `spec/fixtures/sample` have
+examples.
+
 - `--partitions N` replaces the file's `partitions`, and is needed if the file
   has none, as `skewsplit stats` writes it without `--partitions`.
 - `--format` is `text`, the skew report (the default), `json`, the plan of
@@ -55,7 +68,7 @@ skewsplit plan --stats stats.json --partitions 8 --format pyspark
   the same distribution, byte for byte.
 
 The exit code is 0 on success, 1 if the output could not be written, 2 for a
-wrong command line, and 3 if the stats cannot be read or the column cannot be
+wrong command line, and 3 if the input cannot be read or the column cannot be
 planned. The output contains real values from the column: treat it like the
 data.
 

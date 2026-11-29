@@ -3,8 +3,8 @@
 //! fixture in `spec/fixtures/sample/` (section 14), every `pg_stats` fixture
 //! in `spec/fixtures/pg-stats/` (section 13), every array text fixture in
 //! `spec/fixtures/pg-array/` (section 12), and
-//! the command line's output for the planner inputs of the fixtures, which
-//! must be the Python command line's.
+//! the command line's output for the inputs of the planner, `pg_stats` and
+//! sample fixtures, which must be the Python command line's.
 //! `make rust-conformance`, and the Rust leg of CI's conformance job, run
 //! these tests.
 //!
@@ -313,11 +313,11 @@ fn every_array_text_fixture_reads_byte_for_byte() {
 /// The formats of `skewsplit plan --format`.
 const FORMATS: [&str; 4] = ["text", "json", "pyspark", "scala"];
 
-/// Run `skewsplit plan --stats - --format <format>` with the input on
+/// Run `skewsplit plan <option> - --format <format>` with the input on
 /// standard input.
-fn plan_on_the_command_line(input: &str, format: &str) -> Output {
+fn plan_on_the_command_line(option: &str, input: &str, format: &str) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_skewsplit"))
-        .args(["plan", "--stats", "-", "--format", format])
+        .args(["plan", option, "-", "--format", format])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -333,9 +333,12 @@ fn plan_on_the_command_line(input: &str, format: &str) -> Output {
 }
 
 /// `tests/cli/python-outputs.json` has what the Python command line prints
-/// for each planner input of the fixtures, in each format, and
-/// `test_conformance.py` checks that it is up to date. The Rust command line
-/// must print the same, byte for byte, or the same error line.
+/// for the input of each planner, `pg_stats` and sample fixture, in each
+/// format, and `test_conformance.py` checks that it is up to date. A case's
+/// `option` is how the Rust command line reads its input, `--stats` if it has
+/// none: `--pg-stats` and `--sample` convert it as Python does before it is
+/// planned. The Rust command line must print the same, byte for byte, or the
+/// same error line.
 #[test]
 fn the_command_line_prints_what_python_prints() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cli/python-outputs.json");
@@ -345,14 +348,22 @@ fn the_command_line_prints_what_python_prints() {
         .iter()
         .map(|case| case.get("name").and_then(Value::as_str).unwrap())
         .collect();
-    for fixture in fixtures("") {
-        assert!(names.contains(&fixture.name.as_str()), "{}", fixture.name);
+    for folder in ["", "pg-stats", "sample"] {
+        for fixture in fixtures(folder) {
+            let name = if folder.is_empty() {
+                fixture.name
+            } else {
+                format!("{folder}/{}", fixture.name)
+            };
+            assert!(names.contains(&name.as_str()), "{name}");
+        }
     }
-    let (mut plans, mut errors) = (0, 0);
+    let (mut plans, mut errors, mut converted) = (0, 0, 0);
     for (case, name) in cases.iter().zip(names) {
+        let option = case.get("option").and_then(Value::as_str);
         let input = case.get("input").unwrap().to_json(None).unwrap();
         for format in FORMATS {
-            let output = plan_on_the_command_line(&input, format);
+            let output = plan_on_the_command_line(option.unwrap_or("--stats"), &input, format);
             let (stdout, stderr) = (
                 String::from_utf8(output.stdout).unwrap(),
                 String::from_utf8(output.stderr).unwrap(),
@@ -373,9 +384,12 @@ fn the_command_line_prints_what_python_prints() {
         } else {
             plans += 1;
         }
+        if option.is_some() {
+            converted += 1;
+        }
     }
     assert!(
-        plans >= 50 && errors >= 20,
-        "{plans} plans, {errors} errors"
+        plans >= 60 && errors >= 70 && converted >= 80,
+        "{plans} plans, {errors} errors, {converted} converted"
     );
 }

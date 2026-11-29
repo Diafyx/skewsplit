@@ -2,14 +2,15 @@
 //! column's distribution in a JSON file, as `skewsplit stats` of the Python
 //! package writes it, and prints the plan as the Python command line does.
 //! `--pg-stats FILE` and `--sample FILE` plan from PostgreSQL's statistics or
-//! a sample of the column instead (spec sections 13 and 14).
+//! a sample of the column instead (spec sections 13 and 14), and `--hash FILE`
+//! plans hash predicates from the column's row counts (section 16).
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use skewsplit::error::SpecError;
+use skewsplit::hashing::hash_plan;
 use skewsplit::json::{self, Value};
 use skewsplit::pgstats::from_pg_stats;
 use skewsplit::planner::plan;
@@ -23,19 +24,20 @@ const USAGE: u8 = 2;
 const INVALID: u8 = 3;
 
 const USAGE_LINES: &str = "\
-usage: skewsplit plan (--stats | --pg-stats | --sample) FILE [--partitions N]
-                      [--format {text,json,pyspark,scala}]
+usage: skewsplit plan (--stats | --pg-stats | --sample | --hash) FILE
+                      [--partitions N] [--format {text,json,pyspark,scala}]
        skewsplit --version";
 
 const HELP: &str = "\
-usage: skewsplit plan (--stats | --pg-stats | --sample) FILE [--partitions N]
-                      [--format {text,json,pyspark,scala}]
+usage: skewsplit plan (--stats | --pg-stats | --sample | --hash) FILE
+                      [--partitions N] [--format {text,json,pyspark,scala}]
        skewsplit --version
 
 Plan balanced JDBC partition predicates for Spark from a column's
 distribution, as `skewsplit stats` of the Python package writes it, or from
-PostgreSQL's statistics or a sample of the column. Give exactly one of
---stats, --pg-stats and --sample.
+PostgreSQL's statistics or a sample of the column, or plan hash predicates
+from its row counts. Give exactly one of --stats, --pg-stats, --sample and
+--hash.
 
 options:
   --stats FILE     the distribution as JSON (spec section 1), or - for standard
@@ -44,6 +46,9 @@ options:
                    section 13), or - for standard input
   --sample FILE    a sample of the column as JSON (spec section 14), or - for
                    standard input
+  --hash FILE      the column's NULL and other rows as JSON (spec section 16),
+                   or - for standard input: hash predicates, which no index
+                   can serve, so each partition reads the whole table
   --partitions N   the number of partitions; it replaces the file's partitions,
                    and is needed if the file has none
   --format FORMAT  text: the skew report (the default); json: the plan;
@@ -78,6 +83,8 @@ enum Input {
     PgStats,
     /// A sample of the column (section 14).
     Sample,
+    /// The row counts that hash predicates are planned from (section 16).
+    Hash,
 }
 
 impl Input {
@@ -87,6 +94,7 @@ impl Input {
             "--stats" => Some(Self::Stats),
             "--pg-stats" => Some(Self::PgStats),
             "--sample" => Some(Self::Sample),
+            "--hash" => Some(Self::Hash),
             _ => None,
         }
     }
@@ -96,6 +104,7 @@ impl Input {
             Self::Stats => "--stats",
             Self::PgStats => "--pg-stats",
             Self::Sample => "--sample",
+            Self::Hash => "--hash",
         }
     }
 
@@ -105,6 +114,7 @@ impl Input {
             Self::Stats => "stats",
             Self::PgStats => "pg_stats",
             Self::Sample => "sample",
+            Self::Hash => "counts",
         }
     }
 }
@@ -220,7 +230,9 @@ fn parse_plan(mut args: impl Iterator<Item = OsString>) -> Result<Command, Strin
         }
     }
     let Some((input, file)) = input else {
-        return Err("plan needs --stats FILE, --pg-stats FILE or --sample FILE".to_owned());
+        return Err(
+            "plan needs --stats FILE, --pg-stats FILE, --sample FILE or --hash FILE".to_owned(),
+        );
     };
     Ok(Command::Plan {
         input,
@@ -288,13 +300,15 @@ fn run(
     if let (Some(partitions), Value::Object(object)) = (partitions, &mut data) {
         object.insert("partitions", Value::from(partitions));
     }
-    let invalid = |error: SpecError| format!("{}: {error}", error.code());
-    let data = match input {
-        Input::Stats => data,
-        Input::PgStats => from_pg_stats(&data).map_err(invalid)?,
-        Input::Sample => from_sample(&data).map_err(invalid)?,
-    };
-    let result = plan(&data).map_err(invalid)?;
+    // `and_then` plans the converted input only if the conversion worked, so
+    // an error of either step arrives here, to be printed with its spec code.
+    let result = match input {
+        Input::Stats => plan(&data),
+        Input::PgStats => from_pg_stats(&data).and_then(|data| plan(&data)),
+        Input::Sample => from_sample(&data).and_then(|data| plan(&data)),
+        Input::Hash => hash_plan(&data),
+    }
+    .map_err(|error| format!("{}: {error}", error.code()))?;
     match format {
         Format::Text => Ok(result.report()),
         Format::Json => result

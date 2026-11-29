@@ -3,8 +3,8 @@
 //! fixture in `spec/fixtures/sample/` (section 14), every `pg_stats` fixture
 //! in `spec/fixtures/pg-stats/` (section 13), every array text fixture in
 //! `spec/fixtures/pg-array/` (section 12), and
-//! the command line's output for the inputs of the planner, `pg_stats` and
-//! sample fixtures, which must be the Python command line's.
+//! the command line's output for the inputs of the planner, `pg_stats`,
+//! sample and hash fixtures, which must be the Python command line's.
 //! `make rust-conformance`, and the Rust leg of CI's conformance job, run
 //! these tests.
 //!
@@ -333,11 +333,12 @@ fn plan_on_the_command_line(option: &str, input: &str, format: &str) -> Output {
 }
 
 /// `tests/cli/python-outputs.json` has what the Python command line prints
-/// for the input of each planner, `pg_stats` and sample fixture, in each
-/// format, and `test_conformance.py` checks that it is up to date. A case's
-/// `option` is how the Rust command line reads its input, `--stats` if it has
-/// none: `--pg-stats` and `--sample` convert it as Python does before it is
-/// planned. A case with an option has no `input`: it is that of the fixture
+/// for the input of each planner, `pg_stats`, sample and hash fixture, in
+/// each format, and `test_conformance.py` checks that it is up to date. A
+/// case's `option` is how the Rust command line reads its input, `--stats` if
+/// it has none: `--pg-stats` and `--sample` convert it as Python does before
+/// it is planned, and `--hash` plans hash predicates. A case with an option
+/// has no `input`: it is that of the fixture
 /// of the same name. The Rust command line must print the same, byte for
 /// byte, or the same error line.
 #[test]
@@ -350,7 +351,7 @@ fn the_command_line_prints_what_python_prints() {
         .map(|case| case.get("name").and_then(Value::as_str).unwrap())
         .collect();
     let mut inputs = Vec::new();
-    for folder in ["", "pg-stats", "sample"] {
+    for folder in ["", "pg-stats", "sample", "hash"] {
         for fixture in fixtures(folder) {
             let name = if folder.is_empty() {
                 fixture.name
@@ -361,7 +362,7 @@ fn the_command_line_prints_what_python_prints() {
             inputs.push((name, fixture.input));
         }
     }
-    let (mut plans, mut errors, mut converted) = (0, 0, 0);
+    let (mut plans, mut errors, mut converted, mut hashed) = (0, 0, 0, 0);
     for (case, name) in cases.iter().zip(names) {
         let option = case.get("option").and_then(Value::as_str);
         let input = match case.get("input") {
@@ -394,12 +395,14 @@ fn the_command_line_prints_what_python_prints() {
         } else {
             plans += 1;
         }
-        if option.is_some() {
-            converted += 1;
+        match option {
+            Some("--hash") => hashed += 1,
+            Some(_) => converted += 1,
+            None => {}
         }
     }
     assert!(
-        plans >= 60 && errors >= 70 && converted >= 80,
-        "{plans} plans, {errors} errors, {converted} converted"
+        plans >= 70 && errors >= 90 && converted >= 80 && hashed >= 25,
+        "{plans} plans, {errors} errors, {converted} converted, {hashed} hashed"
     );
 }

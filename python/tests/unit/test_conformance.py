@@ -146,11 +146,11 @@ def cli_inputs() -> list[tuple[str, str | None, object, Callable[[object], Plan]
     """Return each input of ``cli_outputs``: its name, option, data and planner.
 
     The inputs are those of the planner fixtures, the input of spec section 1
-    with each of ``AWKWARD_COLUMNS``, and the inputs of the statistics and
-    sample fixtures. The Rust command line reads the last two with
-    ``--pg-stats`` and ``--sample``, its option, and converts them (spec
-    section 13 or 14) before it plans them. The others have no option, as
-    ``--stats`` reads them.
+    with each of ``AWKWARD_COLUMNS``, and the inputs of the statistics, sample
+    and hash fixtures. The Rust command line reads the last three with their
+    option: ``--pg-stats`` and ``--sample`` convert them (spec section 13 or
+    14) before it plans them, and ``--hash`` plans hash predicates (section
+    16). The others have no option, as ``--stats`` reads them.
     """
     inputs: list[tuple[str, str | None, object, Callable[[object], Plan]]] = [
         (path.name, None, json.loads(path.read_text(encoding="utf-8"))["input"], plan)
@@ -167,6 +167,7 @@ def cli_inputs() -> list[tuple[str, str | None, object, Callable[[object], Plan]
     for folder, paths, planner in (
         ("pg-stats", PG_STATS, planned_from_pg_stats),
         ("sample", SAMPLE, planned_from_sample),
+        ("hash", HASH, hash_plan),
     ):
         for path in paths:
             data = json.loads(path.read_text(encoding="utf-8"))["input"]

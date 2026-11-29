@@ -1,36 +1,49 @@
 //! The `skewsplit` command line. `skewsplit plan --stats FILE` plans from a
 //! column's distribution in a JSON file, as `skewsplit stats` of the Python
 //! package writes it, and prints the plan as the Python command line does.
+//! `--pg-stats FILE` and `--sample FILE` plan from PostgreSQL's statistics or
+//! a sample of the column instead (spec sections 13 and 14).
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
+use skewsplit::error::SpecError;
 use skewsplit::json::{self, Value};
+use skewsplit::pgstats::from_pg_stats;
 use skewsplit::planner::plan;
+use skewsplit::sample::from_sample;
 
 /// The output could not be written.
 const FAILED: u8 = 1;
 /// The command line is wrong, as in the Python command line.
 const USAGE: u8 = 2;
-/// The stats cannot be read or planned, as in the Python command line.
+/// The input cannot be read or planned, as in the Python command line.
 const INVALID: u8 = 3;
 
 const USAGE_LINES: &str = "\
-usage: skewsplit plan --stats FILE [--partitions N] [--format {text,json,pyspark,scala}]
+usage: skewsplit plan (--stats | --pg-stats | --sample) FILE [--partitions N]
+                      [--format {text,json,pyspark,scala}]
        skewsplit --version";
 
 const HELP: &str = "\
-usage: skewsplit plan --stats FILE [--partitions N] [--format {text,json,pyspark,scala}]
+usage: skewsplit plan (--stats | --pg-stats | --sample) FILE [--partitions N]
+                      [--format {text,json,pyspark,scala}]
        skewsplit --version
 
 Plan balanced JDBC partition predicates for Spark from a column's
-distribution, as `skewsplit stats` of the Python package writes it.
+distribution, as `skewsplit stats` of the Python package writes it, or from
+PostgreSQL's statistics or a sample of the column. Give exactly one of
+--stats, --pg-stats and --sample.
 
 options:
   --stats FILE     the distribution as JSON (spec section 1), or - for standard
                    input
+  --pg-stats FILE  a pg_stats row and its table's reltuples as JSON (spec
+                   section 13), or - for standard input
+  --sample FILE    a sample of the column as JSON (spec section 14), or - for
+                   standard input
   --partitions N   the number of partitions; it replaces the file's partitions,
                    and is needed if the file has none
   --format FORMAT  text: the skew report (the default); json: the plan;
@@ -45,7 +58,7 @@ exit codes:
   0  success
   1  the output could not be written
   2  the command line is wrong
-  3  the stats cannot be read, or the column cannot be planned";
+  3  the input cannot be read, or the column cannot be planned";
 
 /// What the plan is printed as.
 #[derive(Clone, Copy)]
@@ -56,12 +69,53 @@ enum Format {
     Scala,
 }
 
+/// Which input of the spec a file has.
+#[derive(Clone, Copy, PartialEq)]
+enum Input {
+    /// The planner input of section 1.
+    Stats,
+    /// A `pg_stats` row and its table's `reltuples` (section 13).
+    PgStats,
+    /// A sample of the column (section 14).
+    Sample,
+}
+
+impl Input {
+    /// The input that an option names, if it names one.
+    fn of_option(name: &str) -> Option<Self> {
+        match name {
+            "--stats" => Some(Self::Stats),
+            "--pg-stats" => Some(Self::PgStats),
+            "--sample" => Some(Self::Sample),
+            _ => None,
+        }
+    }
+
+    fn option(self) -> &'static str {
+        match self {
+            Self::Stats => "--stats",
+            Self::PgStats => "--pg-stats",
+            Self::Sample => "--sample",
+        }
+    }
+
+    /// What the messages call the input.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stats => "stats",
+            Self::PgStats => "pg_stats",
+            Self::Sample => "sample",
+        }
+    }
+}
+
 /// What the command line asks for.
 enum Command {
     Help,
     Version,
     Plan {
-        stats: OsString,
+        input: Input,
+        file: OsString,
         partitions: Option<i128>,
         format: Format,
     },
@@ -79,10 +133,11 @@ fn main() -> ExitCode {
         Command::Help => HELP.to_owned(),
         Command::Version => format!("skewsplit {}", skewsplit::VERSION),
         Command::Plan {
-            stats,
+            input,
+            file,
             partitions,
             format,
-        } => match run(&stats, partitions, format) {
+        } => match run(input, &file, partitions, format) {
             Ok(output) => output,
             Err(message) => {
                 eprintln!("skewsplit: {message}");
@@ -125,7 +180,7 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Command, Strin
 
 /// Read the options of `plan`. An option's value follows it, or `=`.
 fn parse_plan(mut args: impl Iterator<Item = OsString>) -> Result<Command, String> {
-    let mut stats = None;
+    let mut input: Option<(Input, OsString)> = None;
     let mut partitions = None;
     let mut format = None;
     while let Some(arg) = args.next() {
@@ -139,7 +194,8 @@ fn parse_plan(mut args: impl Iterator<Item = OsString>) -> Result<Command, Strin
         if inline.is_none() && matches!(name, "-h" | "--help") {
             return Ok(Command::Help);
         }
-        if !matches!(name, "--stats" | "--partitions" | "--format") {
+        let input_named = Input::of_option(name);
+        if input_named.is_none() && !matches!(name, "--partitions" | "--format") {
             return Err(format!("unknown argument '{text}'"));
         }
         let value = match inline {
@@ -149,20 +205,26 @@ fn parse_plan(mut args: impl Iterator<Item = OsString>) -> Result<Command, Strin
                 _ => return Err(format!("{name} needs a value")),
             },
         };
-        let given = match name {
-            "--stats" => stats.replace(value).is_some(),
-            "--partitions" => partitions.replace(number(&value)?).is_some(),
+        if let (Some(named), Some((given, _))) = (input_named, &input)
+            && named != *given
+        {
+            return Err(format!("{name} cannot be given with {}", given.option()));
+        }
+        let given = match (input_named, name) {
+            (Some(named), _) => input.replace((named, value)).is_some(),
+            (None, "--partitions") => partitions.replace(number(&value)?).is_some(),
             _ => format.replace(format_named(&value)?).is_some(),
         };
         if given {
             return Err(format!("{name} is given twice"));
         }
     }
-    let Some(stats) = stats else {
-        return Err("plan needs --stats FILE".to_owned());
+    let Some((input, file)) = input else {
+        return Err("plan needs --stats FILE, --pg-stats FILE or --sample FILE".to_owned());
     };
     Ok(Command::Plan {
-        stats,
+        input,
+        file,
         partitions,
         format: format.unwrap_or(Format::Text),
     })
@@ -200,16 +262,22 @@ fn format_named(value: &OsStr) -> Result<Format, String> {
     }
 }
 
-/// Plan from the stats and return the output, or the message of what failed.
-fn run(stats: &OsStr, partitions: Option<i128>, format: Format) -> Result<String, String> {
-    let (source, read) = if stats == "-" {
+/// Plan from the file and return the output, or the message of what failed.
+fn run(
+    input: Input,
+    file: &OsStr,
+    partitions: Option<i128>,
+    format: Format,
+) -> Result<String, String> {
+    let name = input.name();
+    let (source, read) = if file == "-" {
         let mut bytes = Vec::new();
         let read = io::stdin().read_to_end(&mut bytes).map(|_| bytes);
-        ("the stats on standard input".to_owned(), read)
+        (format!("the {name} on standard input"), read)
     } else {
-        let path = Path::new(stats);
+        let path = Path::new(file);
         (
-            format!("the stats file {}", path.display()),
+            format!("the {name} file {}", path.display()),
             std::fs::read(path),
         )
     };
@@ -220,7 +288,13 @@ fn run(stats: &OsStr, partitions: Option<i128>, format: Format) -> Result<String
     if let (Some(partitions), Value::Object(object)) = (partitions, &mut data) {
         object.insert("partitions", Value::from(partitions));
     }
-    let result = plan(&data).map_err(|error| format!("{}: {error}", error.code()))?;
+    let invalid = |error: SpecError| format!("{}: {error}", error.code());
+    let data = match input {
+        Input::Stats => data,
+        Input::PgStats => from_pg_stats(&data).map_err(invalid)?,
+        Input::Sample => from_sample(&data).map_err(invalid)?,
+    };
+    let result = plan(&data).map_err(invalid)?;
     match format {
         Format::Text => Ok(result.report()),
         Format::Json => result

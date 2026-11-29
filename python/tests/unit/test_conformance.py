@@ -4,7 +4,8 @@ The output must equal the fixture's ``expected`` object exactly, apart from
 the ``message`` of warnings and errors, whose wording is not part of the
 contract (spec/README.md).
 
-What ``skewsplit plan`` prints for each planner input of the fixtures, in each
+What ``skewsplit plan`` prints for each planner input of the fixtures, and
+for the input that each statistics and sample fixture converts to, in each
 ``--format``, is in rust/tests/cli/python-outputs.json, and the Rust command
 line must print it byte for byte (rust/tests/fixtures.rs). After a change to
 the output, write the file again with ``SKEWSPLIT_WRITE_CLI_OUTPUTS=1``.
@@ -131,35 +132,64 @@ def without_messages(out: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def cli_outputs() -> dict[str, Any]:
-    """What ``skewsplit plan`` prints for each planner input, without the last line break.
+def planned_from_pg_stats(data: object) -> Plan:
+    """Plan from statistics, as ``skewsplit plan --pg-stats`` of the Rust command line."""
+    return plan(from_pg_stats(data))
 
-    The inputs are those of the planner fixtures, the planner inputs that the
-    statistics and sample fixtures expect, and the input of spec section 1
-    with each of ``AWKWARD_COLUMNS``. For an input that cannot be planned, the
-    case has the error line after ``skewsplit: `` instead.
+
+def planned_from_sample(data: object) -> Plan:
+    """Plan from a sample, as ``skewsplit plan --sample`` of the Rust command line."""
+    return plan(from_sample(data))
+
+
+def cli_inputs() -> list[tuple[str, str | None, object, Callable[[object], Plan]]]:
+    """Return each input of ``cli_outputs``: its name, option, data and planner.
+
+    The inputs are those of the planner fixtures, the input of spec section 1
+    with each of ``AWKWARD_COLUMNS``, and the inputs of the statistics and
+    sample fixtures. The Rust command line reads the last two with
+    ``--pg-stats`` and ``--sample``, its option, and converts them (spec
+    section 13 or 14) before it plans them. The others have no option, as
+    ``--stats`` reads them.
     """
-    inputs = [
-        (path.name, json.loads(path.read_text(encoding="utf-8"))["input"]) for path in FIXTURES
+    inputs: list[tuple[str, str | None, object, Callable[[object], Plan]]] = [
+        (path.name, None, json.loads(path.read_text(encoding="utf-8"))["input"], plan)
+        for path in FIXTURES
     ]
-    for folder, paths in (("pg-stats", PG_STATS), ("sample", SAMPLE)):
-        for path in paths:
-            expected = json.loads(path.read_text(encoding="utf-8"))["expected"]
-            if "input" in expected:
-                inputs.append((f"{folder}/{path.name}", expected["input"]))
     for number, column in enumerate(AWKWARD_COLUMNS, 1):
-        inputs.append((f"section-1-column-{number}", {**SECTION_1, "column": column}))
+        inputs.append((f"section-1-column-{number}", None, {**SECTION_1, "column": column}, plan))
     # A source as postgres.plan writes it for auto (spec section 17), with
     # the time in milliseconds as a float and as an integer.
     auto = {"strategy": "sample", "message": "the statistics are older than the table's changes"}
     for name, planning_ms in (("float", 12.3456), ("integer", 12)):
         source = {"auto": auto, "sample_rows": 30000, "planning_ms": planning_ms}
-        inputs.append((f"section-1-auto-{name}", {**SECTION_1, "source": source}))
+        inputs.append((f"section-1-auto-{name}", None, {**SECTION_1, "source": source}, plan))
+    for folder, paths, planner in (
+        ("pg-stats", PG_STATS, planned_from_pg_stats),
+        ("sample", SAMPLE, planned_from_sample),
+    ):
+        for path in paths:
+            data = json.loads(path.read_text(encoding="utf-8"))["input"]
+            inputs.append((f"{folder}/{path.name}", f"--{folder}", data, planner))
+    return inputs
+
+
+def cli_outputs() -> dict[str, Any]:
+    """What ``skewsplit plan`` prints for each of ``cli_inputs``, without the last line break.
+
+    A case with an option leaves out its input, which the Rust test reads
+    from the fixture of the same name. For an input that cannot be converted
+    or planned, the case has the error line after ``skewsplit: `` instead.
+    """
     cases = []
-    for name, data in inputs:
-        case: dict[str, Any] = {"name": name, "input": data}
+    for name, option, data, planner in cli_inputs():
+        case: dict[str, Any] = {"name": name}
+        if option is None:
+            case["input"] = data
+        else:
+            case["option"] = option
         try:
-            result = plan(data)
+            result = planner(data)
         except SpecError as error:
             case["error"] = f"{error.code}: {error.message}"
         else:

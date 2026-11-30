@@ -139,7 +139,7 @@ def plan(  # noqa: PLR0913 -- the keyword-only options are the CLI's flags
     reading its distribution and planning.
 
     ``method="hash"`` plans hash predicates instead of ranges (spec section
-    16), for a column of any type, such as ``text`` or ``uuid``. It counts
+    16), for a column of any type, such as ``text`` or ``boolean``. It counts
     the rows with one query and takes no ``strategy``. No index can serve
     hash predicates, so each partition's query reads the whole table.
     ``method="range"`` plans ranges only. Without a method, ranges are

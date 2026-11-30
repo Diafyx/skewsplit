@@ -15,7 +15,7 @@ use skewsplit::codecs::codec_for;
 use skewsplit::error::ErrorCode;
 use skewsplit::pgarray::{parse_array, parse_values};
 
-const TYPES: [(&str, Option<i64>); 8] = [
+const TYPES: [(&str, Option<i64>); 9] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
@@ -24,6 +24,7 @@ const TYPES: [(&str, Option<i64>); 8] = [
     ("date", None),
     ("timestamp", None),
     ("timestamptz", None),
+    ("uuid", None),
 ];
 /// The characters PostgreSQL quotes an element for.
 const SPECIAL: [char; 11] = [

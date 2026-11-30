@@ -33,7 +33,7 @@ ANALYZE {t}
 ROWS = 20000
 PARTITIONS = 8
 
-# 10000 rows with a uuid column, which ranges cannot split, 500 of them NULL.
+# 10000 rows with a uuid column, split by hash predicates, 500 of them NULL.
 SESSIONS = """
 CREATE TABLE {t} (id bigint, session uuid) WITH (autovacuum_enabled = false);
 INSERT INTO {t}

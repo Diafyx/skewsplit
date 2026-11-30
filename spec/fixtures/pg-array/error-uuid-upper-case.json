@@ -1,0 +1,13 @@
+{
+  "description": "An upper-case uuid element is not in the text form of spec section 2.",
+  "input": {
+    "text": "{A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11}",
+    "type": "uuid"
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

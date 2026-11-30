@@ -63,7 +63,7 @@ the input of `--stats` as the Python package converts them, and then planned.
 their fields, and `spec/fixtures/pg-stats`, `spec/fixtures/sample` and
 `spec/fixtures/hash` have examples.
 
-Hash predicates work for a column of any type, such as `uuid` or `text`, but
+Hash predicates work for a column of any type, such as `text` or `boolean`, but
 no index can serve them, so every partition reads the whole table. One query
 gives the two counts:
 

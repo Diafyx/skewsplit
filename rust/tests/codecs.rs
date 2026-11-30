@@ -91,11 +91,29 @@ fn limits() {
     }
 }
 
+// Every 128-bit number is a uuid, so the limits are those of `i128` and no
+// ordinal is outside them.
+#[test]
+fn uuid_limits_are_those_of_i128() {
+    let codec = codec("uuid", None);
+    assert_eq!(
+        (codec.min_ordinal(), codec.max_ordinal()),
+        (i128::MIN, i128::MAX)
+    );
+    let low = "00000000-0000-0000-0000-000000000000";
+    let high = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+    assert_eq!(codec.text(i128::MIN).unwrap(), low);
+    assert_eq!(codec.text(i128::MAX).unwrap(), high);
+    assert_eq!(codec.parse(low).unwrap(), i128::MIN);
+    assert_eq!(codec.parse(high).unwrap(), i128::MAX);
+    assert_eq!(codec.special_values(), &[] as &[&str]);
+}
+
 // The examples of spec section 2.
 #[test]
 fn parse_and_text() {
     let ones = format!("0.{}1", "0".repeat(999));
-    let cases: [Example; 12] = [
+    let cases: [Example; 16] = [
         ("date", None, "2026-11-18", 20775, None),
         (
             "timestamptz",
@@ -126,6 +144,34 @@ fn parse_and_text() {
         ("numeric", Some(1000), &ones, 1, None),
         ("int4", None, "-5", -5, None),
         ("int2", None, "0", 0, None),
+        (
+            "uuid",
+            None,
+            "80000000-0000-0000-0000-000000000000",
+            0,
+            None,
+        ),
+        (
+            "uuid",
+            None,
+            "7fffffff-ffff-ffff-ffff-ffffffffffff",
+            -1,
+            None,
+        ),
+        (
+            "uuid",
+            None,
+            "80000000-0000-0000-0000-0000000000ff",
+            255,
+            None,
+        ),
+        (
+            "uuid",
+            None,
+            "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            0x20ee_bc99_9c0b_4ef8_bb6d_6bb9_bd38_0a11,
+            None,
+        ),
     ];
     for (type_name, scale, text, ordinal, canonical) in cases {
         let codec = codec(type_name, scale);
@@ -137,7 +183,7 @@ fn parse_and_text() {
 // The rendering rules of spec section 5.
 #[test]
 fn literal() {
-    let cases: [(&str, Option<i64>, &str, &str); 6] = [
+    let cases: [(&str, Option<i64>, &str, &str); 7] = [
         ("int4", None, "42", "42"),
         ("int8", None, "-5", "-5"),
         ("numeric", Some(2), "12.5", "12.50"),
@@ -153,6 +199,12 @@ fn literal() {
             None,
             "2026-11-18 15:30:00+00",
             "'2026-11-18 15:30:00+00'::timestamptz",
+        ),
+        (
+            "uuid",
+            None,
+            "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid",
         ),
     ];
     for (type_name, scale, text, literal) in cases {
@@ -226,6 +278,35 @@ fn text_outside_the_form_is_invalid_value() {
         "2026-11-18 15:30:00.5 +00",
     ] {
         cases.push(("timestamptz", None, text));
+    }
+    let fullwidth_uuid = format!("a0eebc99-9c0b-4ef8-bb6d-6bb9bd38{FULLWIDTH_ONE}a11");
+    for text in [
+        "",
+        "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11",
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380A11",
+        "{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}",
+        "a0eebc999c0b4ef8bb6d6bb9bd380a11",
+        "a0eebc99-9c0b4ef8-bb6d-6bb9bd380a11",
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1",
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a111",
+        "a0eebc99-9c0b-4ef8-bb6d6-bb9bd380a11",
+        "a0eebc9-99c0b-4ef8-bb6d-6bb9bd380a11",
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1g",
+        "a0eebc99_9c0b_4ef8_bb6d_6bb9bd380a11",
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11\n",
+        " a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+        &fullwidth_uuid,
+        // '/' and ':' are the bytes around the digits, '`' and 'g' those
+        // around a to f: a range check that is off by one accepts them.
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1/",
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1:",
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1`",
+        // A hyphen where a digit belongs, and a digit where a hyphen does,
+        // with the length right.
+        "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a-1",
+        "a0eebc9909c0b-4ef8-bb6d-6bb9bd380a11",
+    ] {
+        cases.push(("uuid", None, text));
     }
     for (type_name, scale, text) in cases {
         let error = parse_error(type_name, scale, text);
@@ -350,7 +431,12 @@ fn messages_quote_values_like_python() {
     let error = codec_for("text", None).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, numeric"
+        "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, numeric"
+    );
+    let error = codec("uuid", None).parse("x").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "'x' is not a valid uuid value: expected 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12, such as a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
     );
     let error = codec("int2", None).parse("40000").unwrap_err();
     assert_eq!(

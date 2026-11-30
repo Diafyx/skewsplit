@@ -1,0 +1,26 @@
+{
+  "description": "A uuid with 31 hexadecimal digits instead of 32.",
+  "input": {
+    "column": "id",
+    "type": "uuid",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "00000000-0000-0000-0000-000000000000",
+        "40000000-0000-0000-0000-00000000000",
+        "80000000-0000-0000-0000-000000000000",
+        "c0000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff"
+      ],
+      "rows": 4000
+    }
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

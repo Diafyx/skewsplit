@@ -34,7 +34,7 @@ use skewsplit::plan::{Kind, Op, Plan, Predicate, WarningCode};
 use skewsplit::planner::plan;
 use skewsplit::sample::from_sample;
 
-const TYPES: [&str; 7] = [
+const TYPES: [&str; 8] = [
     "int2",
     "int4",
     "int8",
@@ -42,11 +42,13 @@ const TYPES: [&str; 7] = [
     "date",
     "timestamp",
     "timestamptz",
+    "uuid",
 ];
 /// Names that need quoting, including a double quote and an SQL keyword.
 const COLUMNS: [&str; 5] = ["c", "customer_id", "a\"b", "Order Id", "select"];
-/// The widths of the window of the type that the values are drawn from.
-const WIDTHS: [i128; 4] = [10, 1000, 1_000_000_000, 1 << 70];
+/// The widths of the window of the type that the values are drawn from. The
+/// last reaches every ordinal of `uuid`, whose differences need 128 bits.
+const WIDTHS: [u128; 5] = [10, 1000, 1_000_000_000, 1 << 70, u128::MAX];
 /// The most values an input has: 12 drawn, and the two limits of the type.
 const POOL: usize = 14;
 
@@ -75,7 +77,7 @@ fn config() -> ProptestConfig {
 struct Draw {
     type_name: &'static str,
     scale: i64,
-    width: i128,
+    width: u128,
     start: u128,
     /// Start at the lowest (`false`) or the highest (`true`) window of the type.
     edge: Option<bool>,
@@ -166,28 +168,26 @@ fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
     Value::Object(object)
 }
 
-fn ordinal(value: u128) -> i128 {
-    i128::try_from(value).unwrap()
-}
-
 impl Case {
     fn new(draw: &Draw) -> Self {
         let scale = (draw.type_name == "numeric").then_some(draw.scale);
         let codec = codec_for(draw.type_name, scale).unwrap();
         let (min, max) = (codec.min_ordinal(), codec.max_ordinal());
-        let width = draw.width.min(max - min);
-        // Every span here is below 2^65, so it fits in a u128.
-        let starts = u128::try_from(max - width - min).unwrap() + 1;
+        // Spans of ordinals are u128: for uuid they reach 2^128 - 1, which
+        // no i128 holds. The window is at least 10 wide, so `starts` fits.
+        let width = draw.width.min(max.abs_diff(min));
+        let starts = max.abs_diff(min) - width + 1;
         let start = match draw.edge {
             Some(false) => min,
-            Some(true) => max - width,
-            None => min + ordinal(draw.start % starts),
+            Some(true) => max.checked_sub_unsigned(width).unwrap(),
+            None => min.checked_add_unsigned(draw.start % starts).unwrap(),
         };
-        let offsets = u128::try_from(width).unwrap() + 1;
+        // A window of every uuid has 2^128 offsets, one more than a u128 holds.
+        let offset = |offset: u128| width.checked_add(1).map_or(offset, |count| offset % count);
         let mut pool: BTreeSet<i128> = draw
             .offsets
             .iter()
-            .map(|offset| start + ordinal(offset % offsets))
+            .map(|&drawn| start.checked_add_unsigned(offset(drawn)).unwrap())
             .collect();
         if draw.limits {
             pool.extend([min, max]);
@@ -313,7 +313,13 @@ fn probes(case: &Case, result: &Plan, extra: &[i64]) -> Vec<i128> {
         .chain(extra.iter().map(|&x| i128::from(x)))
         .collect();
     for ordinal in ordinals {
-        points.extend([ordinal - 1, ordinal, ordinal + 1]);
+        // A uuid ordinal can be at a limit of i128, with no neighbour beyond.
+        let neighbours = [
+            ordinal.checked_sub(1),
+            Some(ordinal),
+            ordinal.checked_add(1),
+        ];
+        points.extend(neighbours.into_iter().flatten());
     }
     points
         .into_iter()
@@ -415,7 +421,7 @@ proptest! {
 const SPECIAL: [char; 11] = [
     '{', '}', ',', '"', '\\', ' ', '\t', '\n', '\r', '\x0b', '\x0c',
 ];
-const ARRAY_TYPES: [(&str, Option<i64>); 8] = [
+const ARRAY_TYPES: [(&str, Option<i64>); 9] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
@@ -424,6 +430,7 @@ const ARRAY_TYPES: [(&str, Option<i64>); 8] = [
     ("date", None),
     ("timestamp", None),
     ("timestamptz", None),
+    ("uuid", None),
 ];
 const MAX_ITEMS: usize = 20;
 /// The characters that matter, so that random text often gets past the first
@@ -504,11 +511,15 @@ proptest! {
     ) {
         let codec = array_codec(index);
         let (min, max) = (codec.min_ordinal(), codec.max_ordinal());
-        // Every type's range has fewer than 2^65 ordinals, so it fits a u128.
-        let span = u128::try_from(max - min).unwrap() + 1;
+        // uuid has 2^128 ordinals, one more than a u128 holds: then every
+        // drawn number is an offset.
+        let span = max.abs_diff(min).checked_add(1);
         let texts: Vec<String> = fractions
             .iter()
-            .map(|fraction| codec.text(min + i128::try_from(fraction % span).unwrap()).unwrap())
+            .map(|&fraction| {
+                let offset = span.map_or(fraction, |span| fraction % span);
+                codec.text(min.checked_add_unsigned(offset).unwrap()).unwrap()
+            })
             .collect();
         let items: Vec<Option<String>> = texts.iter().cloned().map(Some).collect();
         prop_assert_eq!(parse_values(&array_out(&items, lower), &codec).unwrap(), texts);

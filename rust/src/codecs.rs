@@ -4,8 +4,8 @@
 //! ordinal, so that the order of ordinals is the order of the values (spec
 //! section 2). The planner works on ordinals only; a codec reads values from
 //! PostgreSQL's text form and writes them back to text and to SQL literals.
-//! Ordinals are `i128`, so the planner's products of a row count and an
-//! ordinal difference never overflow.
+//! Ordinals are `i128`. A `uuid` ordinal is its 128-bit number minus 2^127,
+//! so `uuid` ordinals fill the whole range of `i128`.
 //!
 //! ```
 //! use skewsplit::codecs::codec_for;
@@ -27,13 +27,14 @@ pub const INT64_MAX: i128 = i64::MAX as i128;
 /// The largest `numeric` scale.
 pub const MAX_SCALE: u32 = 1000;
 /// The supported types, in the order error messages list them.
-pub const TYPE_NAMES: [&str; 7] = [
+pub const TYPE_NAMES: [&str; 8] = [
     "int2",
     "int4",
     "int8",
     "date",
     "timestamp",
     "timestamptz",
+    "uuid",
     "numeric",
 ];
 
@@ -49,6 +50,11 @@ const DATE_MAX: i128 = 2_932_896;
 // What PostgreSQL prints for infinite dates and timestamps and for NaN and
 // infinite numerics. None of them has an ordinal.
 const SPECIAL_VALUES: [&str; 4] = ["infinity", "+infinity", "-infinity", "nan"];
+// The bit that the ordinal of a `uuid` flips: subtracting 2^127 from a
+// 128-bit number and flipping its highest bit give the same bits.
+const UUID_OFFSET: u128 = 1 << 127;
+// The positions of the hyphens in a `uuid`'s 36 characters.
+const UUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
 
 /// How a type maps values to ordinals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +68,8 @@ enum Kind {
     /// `timestamp` and `timestamptz`: microseconds since 1970-01-01 (UTC),
     /// with this suffix after every value (`+00` for `timestamptz`).
     Timestamp(&'static str),
+    /// `uuid`: the value's 128-bit number minus 2^127.
+    Uuid,
 }
 
 /// The conversions for one column type.
@@ -105,6 +113,7 @@ pub fn codec_for(type_name: &str, scale: Option<i64>) -> Result<Codec, SpecError
         "date" => Codec::new("date", Kind::Date, DATE_MIN, DATE_MAX),
         "timestamp" => Codec::timestamp("timestamp", ""),
         "timestamptz" => Codec::timestamp("timestamptz", "+00"),
+        "uuid" => Codec::new("uuid", Kind::Uuid, i128::MIN, i128::MAX),
         _ => {
             return Err(unsupported_type(format!(
                 "type {} is not supported; expected one of {}",
@@ -170,8 +179,8 @@ impl Codec {
     /// The type's special values, which have no ordinal (spec sections 13
     /// and 14): `infinity` and `-infinity` for dates and timestamps, and
     /// `NaN`, `Infinity` and `-Infinity` for `numeric`. The integer types
-    /// have none. A conversion leaves them out of the estimate, although the
-    /// predicates still cover their rows.
+    /// and `uuid` have none. A conversion leaves them out of the estimate,
+    /// although the predicates still cover their rows.
     #[must_use]
     pub fn special_values(&self) -> &'static [&'static str] {
         match self.type_name {
@@ -219,7 +228,7 @@ impl Codec {
     }
 
     /// Return the SQL literal of an ordinal, as written in a predicate:
-    /// numbers bare, dates and timestamps quoted with a cast (spec section 5).
+    /// numbers bare, the other types quoted with a cast (spec section 5).
     ///
     /// # Errors
     ///
@@ -228,7 +237,9 @@ impl Codec {
         let text = self.text(ordinal)?;
         Ok(match self.kind {
             Kind::Integer | Kind::Numeric(_) => text,
-            Kind::Date | Kind::Timestamp(_) => format!("'{text}'::{}", self.type_name),
+            Kind::Date | Kind::Timestamp(_) | Kind::Uuid => {
+                format!("'{text}'::{}", self.type_name)
+            }
         })
     }
 
@@ -243,6 +254,7 @@ impl Codec {
             Kind::Numeric(scale) => numeric_ordinal(text, scale),
             Kind::Date => date_ordinal(text.as_bytes()),
             Kind::Timestamp(suffix) => timestamp_ordinal(text.strip_suffix(suffix)?.as_bytes()),
+            Kind::Uuid => uuid_ordinal(text.as_bytes()),
         }
     }
 
@@ -253,6 +265,7 @@ impl Codec {
             Kind::Numeric(scale) => numeric_text(ordinal, scale),
             Kind::Date => date_text(ordinal),
             Kind::Timestamp(suffix) => timestamp_text(ordinal) + suffix,
+            Kind::Uuid => uuid_text(ordinal),
         }
     }
 
@@ -267,6 +280,9 @@ impl Codec {
             Kind::Timestamp(suffix) => {
                 format!("a timestamp such as 2026-11-18 15:30:00.25{suffix}")
             }
+            Kind::Uuid => "32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12, \
+                 such as a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+                .to_owned(),
         }
     }
 
@@ -481,6 +497,42 @@ fn timestamp_text(ordinal: i128) -> String {
         text.push_str(format!("{fraction:06}").trim_end_matches('0'));
     }
     text
+}
+
+/// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, with lowercase hexadecimal digits.
+fn uuid_ordinal(bytes: &[u8]) -> Option<i128> {
+    if bytes.len() != 36 {
+        return None;
+    }
+    let mut value: u128 = 0;
+    for (position, &byte) in bytes.iter().enumerate() {
+        let digit = match byte {
+            b'-' if UUID_HYPHENS.contains(&position) => continue,
+            _ if UUID_HYPHENS.contains(&position) => return None,
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => return None,
+        };
+        // The shift leaves the lowest 4 bits 0, so `+` sets them. It is `+`,
+        // not `|`: `|` and `^` would give the same result here, so a mutant
+        // that swaps them would survive every test.
+        value = (value << 4) + u128::from(digit);
+    }
+    // `cast_signed` keeps the bits: a number from 2^127 up reads as negative.
+    Some((value ^ UUID_OFFSET).cast_signed())
+}
+
+/// The text form of a `uuid` ordinal: 32 hexadecimal digits, with hyphens.
+fn uuid_text(ordinal: i128) -> String {
+    let digits = format!("{:032x}", ordinal.cast_unsigned() ^ UUID_OFFSET);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &digits[..8],
+        &digits[8..12],
+        &digits[12..16],
+        &digits[16..20],
+        &digits[20..]
+    )
 }
 
 /// The ordinal with exactly `scale` digits after the point, built from its

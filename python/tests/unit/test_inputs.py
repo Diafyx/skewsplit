@@ -94,7 +94,7 @@ def test_wrong_shape_is_invalid_input(data: object, message: str) -> None:
     [
         (changed(column=""), "invalid_column"),
         (changed(column="a\0b"), "invalid_column"),
-        (changed(type="uuid"), "unsupported_type"),
+        (changed(type="boolean"), "unsupported_type"),
         (changed(type="numeric"), "unsupported_type"),
         (changed(scale=0), "unsupported_type"),
         (changed(partitions=0), "invalid_partitions"),

@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).parents[3]
 DIFFERENCE = ROOT / "reports" / "differential" / "difference.json"
-TYPES = ("int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz")
+TYPES = ("int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz", "uuid")
 # Names that need quoting, and the first and last character of the ranges
 # that Python's repr escapes.
 COLUMNS = ("c", "customer_id", 'a"b', "Order Id", "select", "a\\b", "\x7f\x9f", "\u202e")
@@ -164,7 +164,8 @@ def column_and_type(draw: st.DrawFn) -> tuple[dict[str, Any], Codec]:
 
 def window(draw: st.DrawFn, codec: Codec, min_size: int = 0, max_size: int = 12) -> list[int]:
     """Distinct ordinals, in order, in a window of the type that may reach its limits."""
-    width = draw(st.sampled_from([10, 1000, 10**9, 2**70]))
+    # 2^128 reaches every ordinal of uuid, whose differences need 128 bits.
+    width = draw(st.sampled_from([10, 1000, 10**9, 2**70, 2**128]))
     width = min(width, codec.max_ordinal - codec.min_ordinal)
     start = draw(st.integers(codec.min_ordinal, codec.max_ordinal - width))
     if draw(st.booleans()):
@@ -200,6 +201,14 @@ def valid_inputs(draw: st.DrawFn) -> dict[str, Any]:
 odd_values = (
     st.sampled_from(
         ["", "-0", "01", "+1", " 1", "1.", ".5", "1e3", "NaN", "2026-02-30", "2026-11-18 24:00:00"]
+    )
+    # Forms PostgreSQL reads as a uuid but never prints.
+    | st.sampled_from(
+        [
+            "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11",
+            "{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}",
+            "a0eebc999c0b4ef8bb6d6bb9bd380a11",
+        ]
     )
     | text
 )

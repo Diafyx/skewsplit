@@ -48,6 +48,12 @@ _TIMESTAMP: Final = (
     r"([0-9]{4})-([0-9]{2})-([0-9]{2}) ([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])"
     r"(?:\.([0-9]{1,6}))?"
 )
+_UUID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+# A uuid's ordinal is its 128-bit number minus 2^127, so the ordinals run
+# from -2^127 to 2^127 - 1, the range of a signed 128-bit integer.
+_UUID_OFFSET: Final = 2**127
+# Where the hyphens go: after 8, 12, 16 and 20 of the 32 hexadecimal digits.
+_UUID_GROUPS: Final = ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32))
 
 
 class Codec(ABC):
@@ -228,6 +234,31 @@ class TimestampCodec(Codec):
         return f"'{self.text(ordinal)}'::{self.type_name}"
 
 
+class UuidCodec(Codec):
+    """``uuid``: the ordinal is the value's 128-bit number minus 2^127."""
+
+    def __init__(self) -> None:
+        """Create the codec for every 128-bit uuid."""
+        form = (
+            "32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12,"
+            " such as a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+        )
+        super().__init__("uuid", -_UUID_OFFSET, _UUID_OFFSET - 1, form)
+
+    def _parse(self, text: str) -> int | None:
+        if not _UUID.fullmatch(text):
+            return None
+        return int(text.replace("-", ""), 16) - _UUID_OFFSET
+
+    def _format(self, ordinal: int) -> str:
+        digits = f"{ordinal + _UUID_OFFSET:032x}"
+        return "-".join(digits[start:end] for start, end in _UUID_GROUPS)
+
+    def literal(self, ordinal: int) -> str:
+        """Return the value quoted, with a cast: ``'a0eebc99-...-6bb9bd380a11'::uuid``."""
+        return f"'{self.text(ordinal)}'::uuid"
+
+
 def _shown(text: str) -> str:
     """Quote a value for a message, shortened if it is long."""
     return repr(text) if len(text) <= _SHOWN_CHARS else f"{text[:_SHOWN_CHARS]!r}..."
@@ -253,6 +284,7 @@ _FIXED: Final[dict[str, Codec]] = {
     "date": DateCodec(),
     "timestamp": TimestampCodec("timestamp", ""),
     "timestamptz": TimestampCodec("timestamptz", "+00"),
+    "uuid": UuidCodec(),
 }
 TYPE_NAMES: Final = (*_FIXED, "numeric")
 

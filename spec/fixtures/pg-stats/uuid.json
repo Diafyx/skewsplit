@@ -1,0 +1,47 @@
+{
+  "description": "A uuid column. T = 10000; null_rows = round(0.01 x 10000) = 100, and the common value has round(0.3 x 10000) = 3000 rows. The array texts are unquoted: a uuid has no character that PostgreSQL quotes. The histogram holds 10000 - 100 - 3000 = 6900 rows. uuid has no special values.",
+  "input": {
+    "column": "order_id",
+    "type": "uuid",
+    "partitions": 4,
+    "reltuples": [
+      "10000"
+    ],
+    "null_frac": "0.01",
+    "most_common_vals": "{0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d}",
+    "most_common_freqs": "{0.3}",
+    "histogram_bounds": "{018f0000-0000-7000-8000-000000000000,0190f3c2-0000-7000-8000-000000000000,0191a000-0000-7000-8000-000000000000,0192c000-0000-7000-8000-000000000000}",
+    "modified_since_analyze": 0
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "input": {
+      "column": "order_id",
+      "type": "uuid",
+      "partitions": 4,
+      "null_rows": 100,
+      "mcv": [
+        {
+          "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d",
+          "rows": 3000
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "018f0000-0000-7000-8000-000000000000",
+          "0190f3c2-0000-7000-8000-000000000000",
+          "0191a000-0000-7000-8000-000000000000",
+          "0192c000-0000-7000-8000-000000000000"
+        ],
+        "rows": 6900
+      },
+      "source": {
+        "statistics": "pg_stats",
+        "rows_estimate": 10000,
+        "unestimated_rows": 0,
+        "modified_since_analyze": 0,
+        "warnings": []
+      }
+    }
+  }
+}

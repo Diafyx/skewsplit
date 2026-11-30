@@ -93,7 +93,7 @@ def hash_plan(counts: Mapping[str, object], partitions: int) -> Plan:
     """Plan ``partitions`` hash predicates from a column's row counts (spec section 16).
 
     For a column whose type has no order to split, such as ``text`` or
-    ``uuid``: each predicate takes one remainder of a hash of the value's
+    ``boolean``: each predicate takes one remainder of a hash of the value's
     text. No index can serve them, so every partition reads the whole table,
     and the plan always has the warning ``full_scans``.
 

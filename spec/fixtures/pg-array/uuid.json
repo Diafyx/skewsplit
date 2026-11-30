@@ -1,0 +1,14 @@
+{
+  "description": "uuid elements are unquoted: PostgreSQL quotes none of their characters.",
+  "input": {
+    "text": "{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11,ffffffff-ffff-ffff-ffff-ffffffffffff}",
+    "type": "uuid"
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "values": [
+      "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+      "ffffffff-ffff-ffff-ffff-ffffffffffff"
+    ]
+  }
+}

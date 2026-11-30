@@ -315,8 +315,8 @@ rows with one query. But **no index can serve a hash predicate, so every
 partition reads the whole table**, and the plan always warns `full_scans`.
 Prefer it when:
 
-- the column's type is not one ranges support (see below), such as `text`,
-  `uuid` or `boolean`;
+- the column's type is not one ranges support (see below), such as `text` or
+  `boolean`;
 - the table has no statistics you can trust, you cannot run `ANALYZE`, and a
   sample (`--strategy sample`) would cost too much;
 - the table is small enough that reading it once per partition costs nothing.
@@ -361,9 +361,10 @@ lists the settings that matter.
 - **NULL rows** always get their own predicate. When they hold more than one
   partition's share, the plan warns `nulls_exceed_share`.
 - **Types.** Ranges split `smallint`, `integer`, `bigint`, `numeric` with a
-  declared scale, `date`, `timestamp` and `timestamptz`. Any other type, and
-  `numeric` without a scale, is the error `unsupported_type`, unless you plan
-  hash predicates with `--method hash`, which work on any type.
+  declared scale, `date`, `timestamp`, `timestamptz` and `uuid`, which they
+  split on its full 128-bit value. Any other type, and `numeric` without a
+  scale, is the error `unsupported_type`, unless you plan hash predicates with
+  `--method hash`, which work on any type.
 - **Tables.** Tables, partitioned tables, materialized views and foreign
   tables, in PostgreSQL only. The role needs `SELECT` on the column, and no
   row-level security may apply to it: otherwise `pg_stats` hides the

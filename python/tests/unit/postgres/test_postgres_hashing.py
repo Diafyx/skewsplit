@@ -71,9 +71,9 @@ class FakeConnection:
 
 
 QUALIFIED = 'sales."Orders"'
-COLUMN = Column("sales", "Orders", "Session", QUALIFIED, "uuid", None, 16384)
-# find_column's row for a uuid column, which the planner cannot split by range.
-FIND_COLUMN_ROW = (16384, "r", "sales", "Orders", QUALIFIED, False, 2950, -1, "uuid", True)
+COLUMN = Column("sales", "Orders", "Session", QUALIFIED, "text", None, 16384)
+# find_column's row for a text column, which the planner cannot split by range.
+FIND_COLUMN_ROW = (16384, "r", "sales", "Orders", QUALIFIED, False, 25, -1, "text", True)
 
 
 def conn_of(fake: FakeConnection) -> psycopg.Connection[Any]:
@@ -110,7 +110,7 @@ def test_the_timeout_is_checked_before_any_query() -> None:
 def test_a_hash_plan_from_the_counts() -> None:
     fake = FakeConnection(FIND_COLUMN_ROW, None, (1010, 1000))
     result = plan_from_hash(conn_of(fake), QUALIFIED, "Session", 4)
-    assert (result.type_name, result.null_rows, result.total_rows) == ("uuid", 10, 1010)
+    assert (result.type_name, result.null_rows, result.total_rows) == ("text", 10, 1010)
     assert [part.estimated_rows for part in result.parts] == [10, 250, 250, 250, 250]
     assert result.predicates[1] == (
         '((pg_catalog.hashtextextended("Session"::text, 0) % 4) + 4) % 4 = 0'

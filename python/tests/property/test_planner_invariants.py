@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.conformance
 
-TYPES = ("int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz")
+TYPES = ("int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz", "uuid")
 INTEGER_TYPES = ("int2", "int4", "int8")
 # Names that need quoting, including a double quote and an SQL keyword.
 COLUMNS = ("c", "customer_id", 'a"b', "Order Id", "select")
@@ -33,7 +33,8 @@ def inputs(draw: st.DrawFn, types: tuple[str, ...] = TYPES) -> dict[str, Any]:
     scale = draw(st.integers(0, 3)) if type_name == "numeric" else None
     codec = codec_for(type_name, scale)
     width = min(
-        draw(st.sampled_from([10, 1000, 10**9, 2**70])), codec.max_ordinal - codec.min_ordinal
+        draw(st.sampled_from([10, 1000, 10**9, 2**70, 2**128])),
+        codec.max_ordinal - codec.min_ordinal,
     )
     start = draw(st.integers(codec.min_ordinal, codec.max_ordinal - width))
     if draw(st.booleans()):

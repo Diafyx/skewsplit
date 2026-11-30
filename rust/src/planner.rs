@@ -234,12 +234,12 @@ impl<'a> Estimate<'a> {
         }
         let rows = cumulative[p] - cumulative[p - 1];
         let (low, high) = (bounds[p - 1], bounds[p]);
-        // The product is below 2^63 * 2^64, which fits in an i128 (spec
-        // section 2), and both sides are positive, so `/` is floor division.
+        // low < x < high, so both differences are above 0. Each fits in a
+        // u128 for any two i128 ordinals.
         let partial = if high == x {
             rows
         } else {
-            rows * (x - low) / (high - low)
+            scaled(rows, x.abs_diff(low), high.abs_diff(low))
         };
         cumulative[p - 1] + partial
     }
@@ -331,14 +331,77 @@ fn allocate(sizes: &[i128], ranges: i128) -> Vec<i128> {
     counts
 }
 
+/// `floor(rows * part / whole)`, for `part < whole` and `rows` below 2^63:
+/// the rows of a bucket below a point (spec section 3).
+///
+/// For the types of spec section 2 other than `uuid`, an ordinal difference is
+/// below 2^64, so the product fits in a `u128`. Ordinals across all of `i128`
+/// have differences up to 2^128 - 1, and then the product needs up to 191
+/// bits, so it is divided in two parts: the high 128 bits, then the low 64
+/// bits one at a time, as long division on paper does with digits.
+fn scaled(rows: i128, part: u128, whole: u128) -> i128 {
+    // Row counts are below 2^63 (spec section 1), so the conversion holds.
+    let rows = u64::try_from(rows).unwrap_or_default();
+    if let Some(product) = u128::from(rows).checked_mul(part) {
+        return i128::try_from(product / whole).unwrap_or_default();
+    }
+    // rows * part = high * 2^64 + low, with high below 2^127 + 2^63. Only
+    // the low 64 bits of `low` are read below.
+    let low = u128::from(rows) * (part & u128::from(u64::MAX));
+    let high = u128::from(rows) * (part >> 64) + (low >> 64);
+    // The quotient is below rows, so below 2^63, and high is below whole:
+    // each step's remainder is below whole, and the quotient gains one bit.
+    let mut remainder = high;
+    let mut quotient: u64 = 0;
+    for bit in (0..64).rev() {
+        // Shifting left can push the remainder past 2^128; the bit pushed
+        // out says so, and then the remainder is above whole.
+        // The shifted values end in a 0 bit, so `+` sets it: written as `+`,
+        // not `|`, as `|` and `^` would be the same here and no test could
+        // tell a mutant apart.
+        let carried = remainder >> 127 == 1;
+        remainder = (remainder << 1) + ((low >> bit) & 1);
+        quotient <<= 1;
+        if carried || remainder >= whole {
+            remainder = remainder.wrapping_sub(whole);
+            quotient += 1;
+        }
+    }
+    i128::from(quotient)
+}
+
+/// The smallest `x` from `lo` to `hi` for which `reaches(x)` holds, or
+/// `None` if `reaches(hi)` does not. `reaches` never turns false as `x`
+/// grows. The midpoint is `lo + (hi - lo) / 2`, rounded down, whose parts
+/// never overflow, where `(lo + hi) / 2` would for ordinals near the limits
+/// of `i128`.
+fn smallest(mut lo: i128, mut hi: i128, reaches: impl Fn(i128) -> bool) -> Option<i128> {
+    if !reaches(hi) {
+        return None;
+    }
+    while lo < hi {
+        // hi - lo fits in a u128, and the midpoint is at most hi.
+        let mid = lo.saturating_add_unsigned(hi.abs_diff(lo) / 2);
+        if reaches(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    Some(lo)
+}
+
 /// The split points of a segment that has `count` ranges (4.3).
 fn split_points(g: &Estimate, codec: &Codec, segment: &Segment, count: i128) -> Vec<i128> {
     let (lower, base, top) = (segment.lower, segment.base, segment.top);
     let max_ordinal = codec.max_ordinal();
-    // G leaves out the dominant value at `lower`, so G(lower) - base is 0, and
-    // a search that starts at `lower` or below finds the same x_hi: the
-    // mutants of `+ 1` here are equivalent (rust/.cargo/mutants.toml).
-    let first = lower.map_or(codec.min_ordinal(), |lower| lower + 1);
+    // Only a segment with rows has targets, and then some ordinal above
+    // `lower` holds them, so `lower` is below MAX and `first` at most MAX.
+    // Saturating keeps `lower + 1` from overflowing for a segment above a
+    // dominant value at the largest i128, which has no targets. G leaves out
+    // the dominant value at `lower`, so G(lower) - base is 0, and a search
+    // that started at `lower` would find the same x_hi.
+    let first = lower.map_or(codec.min_ordinal(), |lower| lower.saturating_add(1));
     let mut points = Vec::new();
     let mut previous = base;
     for q in 1..count {
@@ -347,23 +410,15 @@ fn split_points(g: &Estimate, codec: &Codec, segment: &Segment, count: i128) -> 
             continue;
         }
         // x_hi: the smallest ordinal from `first` with G(x) - G(L) >= target.
-        // It is at most MAX + 1, as the segment holds more than `target` rows.
-        // Searching only up to MAX gives the same point: then x_hi is MAX, at
-        // a negative distance, where the full search picks x_lo = MAX
-        // (an equivalent mutant, rust/.cargo/mutants.toml).
-        let (mut lo, mut hi) = (first, max_ordinal + 1);
-        while lo < hi {
-            // Floor division, as in the spec, even when lo + hi is negative.
-            let mid = (lo + hi).div_euclid(2);
-            if g.below(mid) - base >= target {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
-        }
-        let (x_hi, x_lo) = (lo, lo - 1);
+        // It is at most MAX + 1, as the segment holds more than `target` rows,
+        // and `None` stands for MAX + 1, which an i128 cannot hold when MAX
+        // is the largest i128. Then x_lo is MAX.
+        let x_hi = smallest(first, max_ordinal, |x| g.below(x) - base >= target);
+        // x_hi - 1 cannot overflow: x_hi is at least `lower` + 1, or, when
+        // `lower` is -inf, above MIN, as G(MIN) is 0 and the target is not.
+        let x_lo = x_hi.map_or(max_ordinal, |x_hi| x_hi - 1);
         let mut options = Vec::with_capacity(2);
-        if x_hi <= max_ordinal {
+        if let Some(x_hi) = x_hi {
             options.push((g.below(x_hi) - base - target, x_hi));
         }
         // With `>=`, x_lo could be `lower` when x_hi is `first`. That point
@@ -374,13 +429,12 @@ fn split_points(g: &Estimate, codec: &Codec, segment: &Segment, count: i128) -> 
             options.push((target - (g.below(x_lo) - base), x_lo));
         }
         // Nearer to the target wins; on a tie, x_hi, which is listed first.
-        // There is always an option: x_lo is one whenever x_hi is beyond MAX.
-        // Were there none, x_hi would be MAX + 1, whose G is the segment's
-        // top, so the check below would add no point.
+        // There is always an option: without x_hi, x_lo is MAX, which is
+        // above `lower`. So the fallback of `map_or` is never used.
         let point = options
             .iter()
             .min_by_key(|&&(distance, _)| distance)
-            .map_or(x_hi, |&(_, point)| point);
+            .map_or(max_ordinal, |&(_, point)| point);
         let rows = g.below(point);
         if previous < rows && rows < top {
             points.push(point);
@@ -465,7 +519,8 @@ mod tests {
     // tests of Estimate and _allocate.
     use std::cmp::Ordering;
 
-    use super::{Estimate, Share, allocate};
+    use super::{Estimate, Share, allocate, scaled, smallest};
+    use crate::decimal::Natural;
     use crate::inputs::parse_input;
     use crate::json;
 
@@ -587,5 +642,113 @@ mod tests {
                 b.ranges
             );
         }
+    }
+
+    fn natural(value: u128) -> Natural {
+        Natural::from_digits(&value.to_string())
+    }
+
+    /// Check that `q` is `floor(rows * part / whole)` with exact arithmetic:
+    /// `q * whole <= rows * part < (q + 1) * whole`.
+    fn check_scaled(rows: u64, part: u128, whole: u128) {
+        let q = scaled(i128::from(rows), part, whole);
+        let q = u64::try_from(q).unwrap();
+        let product = natural(part).mul_small(rows);
+        let below = natural(whole).mul_small(q);
+        let above = natural(whole).mul_small(q + 1);
+        assert!(
+            below <= product,
+            "{rows} * {part} / {whole} = {q}: too large"
+        );
+        assert!(
+            product < above,
+            "{rows} * {part} / {whole} = {q}: too small"
+        );
+    }
+
+    /// A pseudo-random sequence (xorshift), so the cases are the same on
+    /// every run.
+    fn next(state: &mut u128) -> u128 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn scaled_is_the_floor_of_the_exact_quotient() {
+        let rows = [0, 1, 2, 3, 1000, 1 << 31, (1 << 62) + 1, (1 << 63) - 1];
+        let wholes = [
+            1,
+            2,
+            3,
+            u128::from(u64::MAX),
+            1 << 64,
+            (1 << 64) + 1,
+            1 << 100,
+            (1 << 127) - 1,
+            1 << 127,
+            u128::MAX - 1,
+            u128::MAX,
+        ];
+        for &whole in &wholes {
+            let parts = [
+                0,
+                1,
+                whole / 3,
+                whole / 2,
+                whole.saturating_sub(2),
+                whole - 1,
+            ];
+            for part in parts.into_iter().filter(|&part| part < whole) {
+                for rows in rows {
+                    check_scaled(rows, part, whole);
+                }
+            }
+        }
+        // Random cases, with numbers of every size: each is shifted right
+        // by a random number of bits.
+        let mut state = 0x2545_f491_4f6c_dd1d;
+        for _ in 0..20_000 {
+            let rows = u64::try_from(next(&mut state) >> 65 >> (next(&mut state) % 64)).unwrap();
+            let whole = (next(&mut state) >> (next(&mut state) % 128)).max(1);
+            let part = next(&mut state) % whole;
+            check_scaled(rows, part, whole);
+        }
+    }
+
+    #[test]
+    fn scaled_matches_the_product_that_fits() {
+        // Rows of a bucket below a point, as the other types give them:
+        // 300 * 7 / 9 = 233, the example of spec section 3.
+        assert_eq!(scaled(300, 7, 9), 233);
+        // A product above 2^128 takes the long division.
+        assert_eq!(scaled(1 << 62, 1 << 100, 1 << 101), 1 << 61);
+        assert_eq!(
+            scaled((1 << 63) - 1, u128::MAX - 1, u128::MAX),
+            (1 << 63) - 2
+        );
+    }
+
+    #[test]
+    fn smallest_finds_the_first_point_that_reaches_across_all_of_i128() {
+        let (min, max) = (i128::MIN, i128::MAX);
+        for threshold in [min, min + 1, -3, -2, -1, 0, 1, 2, max - 1, max] {
+            assert_eq!(smallest(min, max, |x| x >= threshold), Some(threshold));
+            assert_eq!(
+                smallest(threshold, max, |x| x >= threshold),
+                Some(threshold)
+            );
+            assert_eq!(
+                smallest(min, threshold, |x| x >= threshold),
+                Some(threshold)
+            );
+        }
+        assert_eq!(smallest(min, max, |_| false), None);
+        assert_eq!(smallest(min, max - 1, |x| x == max), None);
+        assert_eq!(smallest(min, max, |_| true), Some(min));
+        // The midpoint rounds down, also below 0: from -3 to -2 it is -3.
+        assert_eq!(smallest(-3, -2, |x| x >= -2), Some(-2));
+        assert_eq!(smallest(5, 5, |x| x >= 5), Some(5));
     }
 }

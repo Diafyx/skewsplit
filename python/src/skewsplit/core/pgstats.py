@@ -33,9 +33,12 @@ _ARRAYS: Final = ("most_common_vals", "most_common_freqs", "histogram_bounds")
 _NUMBER: Final = re.compile(r"(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:e([+-][0-9]{2,3}))?")
 _MAX_NUMBER_LENGTH: Final = 40
 _TIME_SPECIAL: Final = frozenset({"infinity", "-infinity"})
+_NUMBER_SPECIAL: Final = frozenset({"NaN", "Infinity", "-Infinity"})
 # The special values of each type, as PostgreSQL prints them; none has an ordinal.
 SPECIAL_VALUES: Final = {
-    "numeric": frozenset({"NaN", "Infinity", "-Infinity"}),
+    "numeric": _NUMBER_SPECIAL,
+    "float4": _NUMBER_SPECIAL,
+    "float8": _NUMBER_SPECIAL,
     "date": _TIME_SPECIAL,
     "timestamp": _TIME_SPECIAL,
     "timestamptz": _TIME_SPECIAL,

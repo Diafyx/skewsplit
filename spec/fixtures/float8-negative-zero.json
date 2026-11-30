@@ -1,0 +1,92 @@
+{
+  "description": "-0 reads as ordinal 0, as 0 does, and is written 0: the dominant value -0 (5000 of 9000 rows, 5000 x 4 >= 9000) gives the predicate = '0'::float8, which PostgreSQL also matches for -0. The segment above 0 gets the extra range. Its split point lies in the bucket from 1.5e-07 to 0.001, whose rows are spread evenly over the ordinals: for floats that is close to even over the logarithm of the value, so the split point is 0.00011263052421875, nearer the geometric middle than 0.0005.",
+  "input": {
+    "column": "delta",
+    "type": "float8",
+    "partitions": 4,
+    "null_rows": 50,
+    "mcv": [
+      {
+        "value": "-0",
+        "rows": 5000
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "-2.5",
+        "-0.001",
+        "1.5e-07",
+        "0.001",
+        "3"
+      ],
+      "rows": 4000
+    }
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "column": "delta",
+    "type": "float8",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 9050,
+      "null": 50,
+      "non_null": 9000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"delta\" IS NULL",
+        "estimated_rows": 50
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "0"
+        },
+        "sql": "\"delta\" < '0'::float8",
+        "estimated_rows": 1503
+      },
+      {
+        "kind": "value",
+        "value": "0",
+        "sql": "\"delta\" = '0'::float8",
+        "estimated_rows": 5000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "0"
+        },
+        "upper": {
+          "op": "<",
+          "value": "0.00011263052421875"
+        },
+        "sql": "\"delta\" > '0'::float8 AND \"delta\" < '0.00011263052421875'::float8",
+        "estimated_rows": 1248
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "0.00011263052421875"
+        },
+        "upper": null,
+        "sql": "\"delta\" >= '0.00011263052421875'::float8",
+        "estimated_rows": 1249
+      }
+    ],
+    "skew_score": 2.21,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "0",
+        "rows": 5000
+      }
+    ],
+    "source": null
+  }
+}

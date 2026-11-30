@@ -14,7 +14,7 @@
     "histogram": null
   },
   "expected": {
-    "spec_version": "1.2",
+    "spec_version": "1.3",
     "column": "flag",
     "type": "int4",
     "requested_partitions": 4,

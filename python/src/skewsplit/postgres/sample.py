@@ -48,6 +48,7 @@ _BERNOULLI_PERCENT: Final = 10
 _SETTINGS: Final = """
 SELECT pg_catalog.set_config('DateStyle', 'ISO', true),
        pg_catalog.set_config('TimeZone', 'UTC', true),
+       pg_catalog.set_config('extra_float_digits', '1', true),
        pg_catalog.set_config('transaction_read_only', 'on', true)
 """
 # The planner's estimate of the rows of the table and of its partitions and

@@ -431,7 +431,7 @@ fn messages_quote_values_like_python() {
     let error = codec_for("text", None).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, numeric"
+        "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, numeric"
     );
     let error = codec("uuid", None).parse("x").unwrap_err();
     assert_eq!(
@@ -505,4 +505,169 @@ fn leap_days() {
     for ordinal in first..=last {
         assert_eq!(date.parse(&date.text(ordinal).unwrap()).unwrap(), ordinal);
     }
+}
+
+// The float limits: the largest finite value's magnitude, with either sign.
+#[test]
+fn float_limits() {
+    let cases = [
+        (
+            "float4",
+            2_139_095_039,
+            "3.4028235e+38",
+            ["1e+39", "-3.4028236e+38", "3.4028235677973367e+38"],
+        ),
+        (
+            "float8",
+            9_218_868_437_227_405_311,
+            "1.7976931348623157e+308",
+            ["1e+309", "-1.7976931348623159e+308", "1e+999"],
+        ),
+    ];
+    for (type_name, high, high_text, beyond) in cases {
+        let codec = codec(type_name, None);
+        assert_eq!((codec.min_ordinal(), codec.max_ordinal()), (-high, high));
+        assert_eq!(codec.text(high).unwrap(), high_text);
+        assert_eq!(codec.text(-high).unwrap(), format!("-{high_text}"));
+        assert_eq!(codec.parse(high_text).unwrap(), high);
+        for outside in [-high - 1, high + 1] {
+            let error = codec.text(outside).unwrap_err();
+            assert_eq!(error.code(), ErrorCode::ValueOutOfRange);
+        }
+        for text in beyond {
+            let error = parse_error(type_name, None, text);
+            assert_eq!(error.code(), ErrorCode::ValueOutOfRange, "{text}");
+        }
+        assert_eq!(codec.special_values(), &["NaN", "Infinity", "-Infinity"]);
+    }
+}
+
+// A float's ordinal is its magnitude, the bits of its absolute value, with
+// the value's sign; the text is the shortest that reads back, laid out as
+// PostgreSQL prints it.
+#[test]
+fn float_parse_and_text() {
+    let cases: [(&str, &str, i128, Option<&str>); 24] = [
+        ("float8", "1", 0x3ff0_0000_0000_0000, None),
+        ("float8", "-1", -0x3ff0_0000_0000_0000, None),
+        ("float4", "0.1", 1_036_831_949, None),
+        ("float4", "1e-45", 1, None),
+        ("float8", "5e-324", 1, None),
+        ("float8", "-5e-324", -1, None),
+        // -0 and 0 are equal in PostgreSQL, so both are ordinal 0, written 0.
+        ("float8", "-0", 0, Some("0")),
+        ("float4", "-0", 0, Some("0")),
+        ("float4", "0", 0, None),
+        // Ties go to the even last digit: 33539.0625 is 33539.062, not .063.
+        ("float4", "33539.062", 1_191_379_728, None),
+        ("float4", "2.0971522e+06", 1_241_513_985, None),
+        // The layouts: an exponent below 10^-4 and from 10^6 (float4) or 10^15.
+        ("float4", "0.0001", 953_267_991, None),
+        ("float4", "1e-05", 925_353_388, None),
+        ("float4", "100000", 1_203_982_336, None),
+        ("float4", "1e+06", 1_232_348_160, None),
+        ("float4", "1.6777218e+07", 1_266_679_809, None),
+        ("float8", "100000000000000", 4_816_244_402_031_689_728, None),
+        ("float8", "1e+15", 4_831_355_200_913_801_216, None),
+        ("float8", "123.456", 4_638_387_860_618_067_575, None),
+        ("float8", "-0.0012", -4_563_176_846_121_054_817, None),
+        ("float8", "1.5e-07", 4_504_762_867_522_569_078, None),
+        (
+            "float8",
+            "2.2250738585072014e-308",
+            0x0010_0000_0000_0000,
+            None,
+        ),
+        // Powers of two, whose neighbour below is half as far as the one
+        // above: rounding to 16 or 8 digits gives ...044 and ...774, which
+        // read back as other floats, so the farther ...045 and ...775 win.
+        (
+            "float8",
+            "7.120236347223045e-307",
+            27_021_597_764_222_976,
+            None,
+        ),
+        ("float4", "1.2621775e-29", 260_046_848, None),
+    ];
+    for (type_name, text, ordinal, canonical) in cases {
+        let codec = codec(type_name, None);
+        assert_eq!(codec.parse(text).unwrap(), ordinal, "{text}");
+        assert_eq!(codec.text(ordinal).unwrap(), canonical.unwrap_or(text));
+    }
+    assert_eq!(
+        codec("float4", None).literal(1_036_831_949).unwrap(),
+        "'0.1'::float4"
+    );
+    assert_eq!(
+        codec("float8", None)
+            .literal(-4_504_762_867_522_569_078)
+            .unwrap(),
+        "'-1.5e-07'::float8"
+    );
+}
+
+#[test]
+fn float_text_outside_the_form_is_invalid_value() {
+    let fullwidth_one = FULLWIDTH_ONE.to_owned();
+    let ones = "1".repeat(40);
+    let mut cases: Vec<(&str, &str)> = Vec::new();
+    for text in [
+        "",
+        "-1.0",
+        "0.10",
+        "1.",
+        ".5",
+        "+1",
+        "01",
+        "--1",
+        "-0.0",
+        "1e2",
+        "1e+2",
+        "1E+20",
+        "1e+0020",
+        "1e20",
+        "1e+",
+        "1e+2a",
+        "1.e+20",
+        "1000000000000000",
+        "0.00001",
+        "1.5e-7",
+        " 1",
+        "1 ",
+        "inf",
+        &fullwidth_one,
+        &ones,
+        "1e-400",
+        "0.30000000000000001",
+    ] {
+        cases.push(("float8", text));
+    }
+    for text in [
+        "1000000",
+        "33539.063",
+        "0.1000000015",
+        "1.4e-45",
+        "16777217.000000001",
+        // Just below the halfway point to 2^128: the largest float4, not
+        // infinity, but not its shortest text.
+        "3.4028235677973366e+38",
+    ] {
+        cases.push(("float4", text));
+    }
+    for (type_name, text) in cases {
+        let error = parse_error(type_name, None, text);
+        assert_eq!(
+            error.code(),
+            ErrorCode::InvalidValue,
+            "{type_name} {text:?}"
+        );
+        assert!(error.message().contains("expected"), "{error}");
+    }
+    let error = parse_error("float8", None, "NaN");
+    assert!(error.message().contains("special values"), "{error}");
+    assert_eq!(
+        parse_error("float4", None, "1000000").to_string(),
+        "'1000000' is not a valid float4 value: expected a number with the shortest digits \
+         that read back as the value, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+    );
 }

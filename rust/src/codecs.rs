@@ -5,7 +5,8 @@
 //! section 2). The planner works on ordinals only; a codec reads values from
 //! PostgreSQL's text form and writes them back to text and to SQL literals.
 //! Ordinals are `i128`. A `uuid` ordinal is its 128-bit number minus 2^127,
-//! so `uuid` ordinals fill the whole range of `i128`.
+//! so `uuid` ordinals fill the whole range of `i128`. A `float4` or `float8`
+//! ordinal is the finite value's sign and magnitude bits.
 //!
 //! ```
 //! use skewsplit::codecs::codec_for;
@@ -27,7 +28,7 @@ pub const INT64_MAX: i128 = i64::MAX as i128;
 /// The largest `numeric` scale.
 pub const MAX_SCALE: u32 = 1000;
 /// The supported types, in the order error messages list them.
-pub const TYPE_NAMES: [&str; 8] = [
+pub const TYPE_NAMES: [&str; 10] = [
     "int2",
     "int4",
     "int8",
@@ -35,6 +36,8 @@ pub const TYPE_NAMES: [&str; 8] = [
     "timestamp",
     "timestamptz",
     "uuid",
+    "float4",
+    "float8",
     "numeric",
 ];
 
@@ -55,6 +58,18 @@ const SPECIAL_VALUES: [&str; 4] = ["infinity", "+infinity", "-infinity", "nan"];
 const UUID_OFFSET: u128 = 1 << 127;
 // The positions of the hyphens in a `uuid`'s 36 characters.
 const UUID_HYPHENS: [usize; 4] = [8, 13, 18, 23];
+// PostgreSQL's longest float text has 24 characters, such as
+// -2.2250738585072014e-308; anything much longer is not in the form.
+const FLOAT_CHARS: usize = 32;
+// PostgreSQL writes a float with an exponent when its first digit is below
+// 10^-4, or at 10^6 (`float4`) or 10^15 (`float8`) and above.
+const FLOAT_LOWEST_FIXED: i32 = -4;
+const FLOAT4_FIXED: i32 = 6;
+const FLOAT8_FIXED: i32 = 15;
+// The magnitudes of infinity: all exponent bits set. The largest finite
+// value's magnitude is one less.
+const FLOAT4_INFINITY: i128 = 0xff << 23;
+const FLOAT8_INFINITY: i128 = 0x7ff << 52;
 
 /// How a type maps values to ordinals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +85,9 @@ enum Kind {
     Timestamp(&'static str),
     /// `uuid`: the value's 128-bit number minus 2^127.
     Uuid,
+    /// `float4` (`false`) and `float8` (`true`): the magnitude of a finite
+    /// value, the bits of its absolute value, with the value's sign.
+    Float(bool),
 }
 
 /// The conversions for one column type.
@@ -114,6 +132,18 @@ pub fn codec_for(type_name: &str, scale: Option<i64>) -> Result<Codec, SpecError
         "timestamp" => Codec::timestamp("timestamp", ""),
         "timestamptz" => Codec::timestamp("timestamptz", "+00"),
         "uuid" => Codec::new("uuid", Kind::Uuid, i128::MIN, i128::MAX),
+        "float4" => Codec::new(
+            "float4",
+            Kind::Float(false),
+            1 - FLOAT4_INFINITY,
+            FLOAT4_INFINITY - 1,
+        ),
+        "float8" => Codec::new(
+            "float8",
+            Kind::Float(true),
+            1 - FLOAT8_INFINITY,
+            FLOAT8_INFINITY - 1,
+        ),
         _ => {
             return Err(unsupported_type(format!(
                 "type {} is not supported; expected one of {}",
@@ -178,13 +208,13 @@ impl Codec {
 
     /// The type's special values, which have no ordinal (spec sections 13
     /// and 14): `infinity` and `-infinity` for dates and timestamps, and
-    /// `NaN`, `Infinity` and `-Infinity` for `numeric`. The integer types
-    /// and `uuid` have none. A conversion leaves them out of the estimate,
+    /// `NaN`, `Infinity` and `-Infinity` for `numeric`, `float4` and
+    /// `float8`. The integer types and `uuid` have none. A conversion leaves them out of the estimate,
     /// although the predicates still cover their rows.
     #[must_use]
     pub fn special_values(&self) -> &'static [&'static str] {
         match self.type_name {
-            "numeric" => &["NaN", "Infinity", "-Infinity"],
+            "numeric" | "float4" | "float8" => &["NaN", "Infinity", "-Infinity"],
             "date" | "timestamp" | "timestamptz" => &["infinity", "-infinity"],
             _ => &[],
         }
@@ -237,7 +267,9 @@ impl Codec {
         let text = self.text(ordinal)?;
         Ok(match self.kind {
             Kind::Integer | Kind::Numeric(_) => text,
-            Kind::Date | Kind::Timestamp(_) | Kind::Uuid => {
+            // A bare `0.1` is a `numeric`, which PostgreSQL compares with a
+            // `float4` column as `float8`, where 0.1 is a different value.
+            Kind::Date | Kind::Timestamp(_) | Kind::Uuid | Kind::Float(_) => {
                 format!("'{text}'::{}", self.type_name)
             }
         })
@@ -255,6 +287,7 @@ impl Codec {
             Kind::Date => date_ordinal(text.as_bytes()),
             Kind::Timestamp(suffix) => timestamp_ordinal(text.strip_suffix(suffix)?.as_bytes()),
             Kind::Uuid => uuid_ordinal(text.as_bytes()),
+            Kind::Float(double) => float_ordinal(text, double, self.max_ordinal),
         }
     }
 
@@ -266,6 +299,7 @@ impl Codec {
             Kind::Date => date_text(ordinal),
             Kind::Timestamp(suffix) => timestamp_text(ordinal) + suffix,
             Kind::Uuid => uuid_text(ordinal),
+            Kind::Float(double) => float_text(ordinal, double),
         }
     }
 
@@ -283,6 +317,9 @@ impl Codec {
             Kind::Uuid => "32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12, \
                  such as a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
                 .to_owned(),
+            Kind::Float(_) => "a number with the shortest digits that read back as the value, \
+                 as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+                .to_owned(),
         }
     }
 
@@ -293,7 +330,7 @@ impl Codec {
                 .to_owned()
         } else if lowered.ends_with(" bc") {
             "values before year 1 (BC) are not supported".to_owned()
-        } else if is_negative_zero(text) {
+        } else if is_negative_zero(text) && !matches!(self.kind, Kind::Float(_)) {
             "zero is written without a minus sign".to_owned()
         } else {
             format!("expected {}", self.form())
@@ -533,6 +570,119 @@ fn uuid_text(ordinal: i128) -> String {
         &digits[16..20],
         &digits[20..]
     )
+}
+
+/// A float as PostgreSQL prints it, read as the nearest float. The text must
+/// be the shortest that reads back as the value, laid out as PostgreSQL
+/// does, which printing the value again checks. A value too large for the
+/// type gives an ordinal just outside the range.
+fn float_ordinal(text: &str, double: bool, largest: i128) -> Option<i128> {
+    if text == "-0" {
+        return Some(0);
+    }
+    if text.len() > FLOAT_CHARS || !is_float_text(text) {
+        return None;
+    }
+    let (negative, unsigned) = sign(text);
+    // `parse` reads a decimal as the nearest float, a value halfway between
+    // two as the one with an even magnitude, and one too large as infinity,
+    // whose magnitude is `largest + 1`.
+    let magnitude = if double {
+        i128::from(unsigned.parse::<f64>().ok()?.to_bits())
+    } else {
+        i128::from(unsigned.parse::<f32>().ok()?.to_bits())
+    };
+    let ordinal = if negative { -magnitude } else { magnitude };
+    (magnitude > largest || float_text(ordinal, double) == text).then_some(ordinal)
+}
+
+/// `-?(0|[1-9][0-9]*)(\.[0-9]+)?(e[+-][0-9]{2,3})?`.
+fn is_float_text(text: &str) -> bool {
+    let (_, unsigned) = sign(text);
+    let (number, exponent) = match unsigned.split_once('e') {
+        Some((number, exponent)) => (number, Some(exponent)),
+        None => (unsigned, None),
+    };
+    let (whole, fraction) = match number.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (number, None),
+    };
+    is_whole(whole)
+        && fraction.is_none_or(|fraction| is_digits(fraction.as_bytes()))
+        && exponent.is_none_or(|exponent| {
+            exponent.strip_prefix(['+', '-']).is_some_and(|digits| {
+                (2..=3).contains(&digits.len()) && is_digits(digits.as_bytes())
+            })
+        })
+}
+
+/// The text form of a float ordinal: the shortest digits that read back as
+/// the value, laid out as PostgreSQL prints a float.
+fn float_text(ordinal: i128, double: bool) -> String {
+    if ordinal == 0 {
+        return "0".to_owned();
+    }
+    let magnitude = ordinal.unsigned_abs();
+    // The ordinal is in the range, so the magnitude fits in the float's bits.
+    let shortest = if double {
+        shortest_digits(f64::from_bits(u64::try_from(magnitude).unwrap_or(u64::MAX)))
+    } else {
+        shortest_digits(f32::from_bits(u32::try_from(magnitude).unwrap_or(u32::MAX)))
+    };
+    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
+    let digits = mantissa.replace('.', "");
+    let digits = digits.trim_end_matches('0');
+    let exponent: i32 = exponent.parse().unwrap_or_default();
+    let fixed = if double { FLOAT8_FIXED } else { FLOAT4_FIXED };
+    let text = float_layout(digits, exponent, fixed);
+    if ordinal < 0 {
+        format!("-{text}")
+    } else {
+        text
+    }
+}
+
+/// The shortest digits that read back as the value, in the form `1.5e-7`.
+/// Of two candidates as close to the value, PostgreSQL takes the one whose
+/// last digit is even: 33539.0625 is 33539.062. `{:e}` writes the shortest
+/// digits but takes the larger of two as close, so the same number of digits
+/// rounded with `{:.*e}`, which rounds a tie to even, wins when it also
+/// reads back as the value.
+fn shortest_digits<T>(value: T) -> String
+where
+    T: std::fmt::LowerExp + std::str::FromStr + PartialEq + Copy,
+{
+    let shortest = format!("{value:e}");
+    let (mantissa, _) = shortest.split_once('e').unwrap_or((&shortest, ""));
+    let precision = mantissa.len().saturating_sub(2);
+    let rounded = format!("{value:.precision$e}");
+    if rounded.parse::<T>().is_ok_and(|back| back == value) {
+        rounded
+    } else {
+        shortest
+    }
+}
+
+/// Lay out digits, the first at 10^`exponent`, as PostgreSQL prints a float:
+/// `0.001`, `1500`, `2.5` or `1.5e+20`.
+fn float_layout(digits: &str, exponent: i32, fixed: i32) -> String {
+    let length = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+    if (FLOAT_LOWEST_FIXED..fixed).contains(&exponent) {
+        if exponent < 0 {
+            let zeros = "0".repeat(exponent.unsigned_abs() as usize - 1);
+            return format!("0.{zeros}{digits}");
+        }
+        if exponent + 1 >= length {
+            let zeros = "0".repeat((exponent + 1 - length).unsigned_abs() as usize);
+            return format!("{digits}{zeros}");
+        }
+        let (whole, fraction) = digits.split_at(exponent.unsigned_abs() as usize + 1);
+        return format!("{whole}.{fraction}");
+    }
+    let (first, rest) = digits.split_at(1);
+    let point = if rest.is_empty() { "" } else { "." };
+    let sign = if exponent < 0 { '-' } else { '+' };
+    format!("{first}{point}{rest}e{sign}{:02}", exponent.unsigned_abs())
 }
 
 /// The ordinal with exactly `scale` digits after the point, built from its

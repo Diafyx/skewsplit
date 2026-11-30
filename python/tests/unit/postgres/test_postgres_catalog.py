@@ -122,6 +122,8 @@ def error_of(*results: object, table: str = 'sales."Orders"', column: str = "id"
         (1114, 3, ("timestamp", None)),
         (1184, 6, ("timestamptz", None)),
         (2950, -1, ("uuid", None)),
+        (700, -1, ("float4", None)),
+        (701, -1, ("float8", None)),
         (1700, numeric_typmod(12, 2), ("numeric", 2)),
         (1700, numeric_typmod(1000, 1000), ("numeric", 1000)),
         (1700, numeric_typmod(1, 0), ("numeric", 0)),
@@ -130,7 +132,7 @@ def error_of(*results: object, table: str = 'sales."Orders"', column: str = "id"
         (1700, numeric_typmod(1000, -1000), ("numeric", 0)),
         (1700, -1, None),
         (25, -1, None),
-        (701, -1, None),
+        (16, -1, None),
         (1007, -1, None),
     ],
 )
@@ -245,7 +247,8 @@ def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
     assert error.code == "unsupported_type"
     assert error.message == (
         f"column 'id' of sales.\"Orders\" is {sql_type}; skewsplit splits smallint, integer,"
-        " bigint, numeric with a declared scale, date, timestamp, timestamp with time zone and uuid"
+        " bigint, real, double precision, numeric with a declared scale, date, timestamp,"
+        " timestamp with time zone and uuid"
     )
 
 

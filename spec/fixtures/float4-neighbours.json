@@ -1,0 +1,59 @@
+{
+  "description": "Neighbouring float4 values: 1 and 1.0000005 are 4 ordinals apart (1065353216 and 1065353220). One bucket of 8 rows; with N = 2 the target 4 is reached two ordinals up, at the float4 written 1.0000002.",
+  "input": {
+    "column": "x",
+    "type": "float4",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "1",
+        "1.0000005"
+      ],
+      "rows": 8
+    }
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "column": "x",
+    "type": "float4",
+    "requested_partitions": 2,
+    "planned_partitions": 2,
+    "rows": {
+      "total": 8,
+      "null": 0,
+      "non_null": 8
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"x\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "1.0000002"
+        },
+        "sql": "\"x\" < '1.0000002'::float4",
+        "estimated_rows": 4
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "1.0000002"
+        },
+        "upper": null,
+        "sql": "\"x\" >= '1.0000002'::float4",
+        "estimated_rows": 4
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "description": "A split point whose shortest digits are a tie. One bucket of 4 rows from 33539.055 to 33539.07 (ordinals 1191379726 and 1191379730); with N = 2 the split point is ordinal 1191379728, the float4 33539.0625. Both 33539.062 and 33539.063 read back as it and are as close; the one whose last digit is even, 33539.062, is the text form.",
+  "input": {
+    "column": "x",
+    "type": "float4",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "33539.055",
+        "33539.07"
+      ],
+      "rows": 4
+    }
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "column": "x",
+    "type": "float4",
+    "requested_partitions": 2,
+    "planned_partitions": 2,
+    "rows": {
+      "total": 4,
+      "null": 0,
+      "non_null": 4
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"x\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "33539.062"
+        },
+        "sql": "\"x\" < '33539.062'::float4",
+        "estimated_rows": 2
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "33539.062"
+        },
+        "upper": null,
+        "sql": "\"x\" >= '33539.062'::float4",
+        "estimated_rows": 2
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

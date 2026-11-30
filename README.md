@@ -440,11 +440,17 @@ combined plan has no estimates of its own, apart from each predicate's, so
   `dominant_value_not_isolated`.
 - **NULL rows** always get their own predicate. When they hold more than one
   partition's share, the plan warns `nulls_exceed_share`.
-- **Types.** Ranges split `smallint`, `integer`, `bigint`, `numeric` with a
-  declared scale, `date`, `timestamp`, `timestamptz` and `uuid`, which they
-  split on its full 128-bit value. Any other type, and `numeric` without a
-  scale, is the error `unsupported_type`, unless you plan hash predicates with
-  `--method hash`, which work on any type.
+- **Types.** Ranges split `smallint`, `integer`, `bigint`, `real`,
+  `double precision`, `numeric` with a declared scale, `date`, `timestamp`,
+  `timestamptz` and `uuid`, which they split on its full 128-bit value. Any
+  other type, and `numeric` without a scale, is the error `unsupported_type`,
+  unless you plan hash predicates with `--method hash`, which work on any type.
+- **Floats.** `NaN`, `Infinity` and `-Infinity` are left out of the estimates,
+  with the warning `special_values_left_out`, as for `numeric`; the predicates
+  still read their rows. Inside a histogram bucket the estimate spreads rows
+  evenly over the float's bits, which is close to evenly over the logarithm of
+  the value, so a split point inside a wide bucket can land far from its
+  middle ([ADR 0006](docs/adr/0006-float-ranges.md)).
 - **Tables.** Tables, partitioned tables, materialized views and foreign
   tables, in PostgreSQL only. The role needs `SELECT` on the column, and no
   row-level security may apply to it: otherwise `pg_stats` hides the

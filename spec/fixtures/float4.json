@@ -1,0 +1,74 @@
+{
+  "description": "A float4 column with 30 NULL rows. Three buckets of 1000 rows; with N = 3 the split points are the inner bounds 1.5 and 2.5. 1e+06 is how PostgreSQL prints a float4 of a million: its first digit is at 10^6, where float4 switches to an exponent.",
+  "input": {
+    "column": "ratio",
+    "type": "float4",
+    "partitions": 3,
+    "null_rows": 30,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "0.1",
+        "1.5",
+        "2.5",
+        "1e+06"
+      ],
+      "rows": 3000
+    }
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "column": "ratio",
+    "type": "float4",
+    "requested_partitions": 3,
+    "planned_partitions": 3,
+    "rows": {
+      "total": 3030,
+      "null": 30,
+      "non_null": 3000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ratio\" IS NULL",
+        "estimated_rows": 30
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "1.5"
+        },
+        "sql": "\"ratio\" < '1.5'::float4",
+        "estimated_rows": 1000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "1.5"
+        },
+        "upper": {
+          "op": "<",
+          "value": "2.5"
+        },
+        "sql": "\"ratio\" >= '1.5'::float4 AND \"ratio\" < '2.5'::float4",
+        "estimated_rows": 1000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "2.5"
+        },
+        "upper": null,
+        "sql": "\"ratio\" >= '2.5'::float4",
+        "estimated_rows": 1000
+      }
+    ],
+    "skew_score": 0.99,
+    "warnings": [],
+    "source": null
+  }
+}

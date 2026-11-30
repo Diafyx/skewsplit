@@ -38,11 +38,14 @@ RESOLUTION: Final = 10000
 _SETTINGS: Final = """
 SELECT pg_catalog.set_config('DateStyle', 'ISO', true),
        pg_catalog.set_config('TimeZone', 'UTC', true),
+       pg_catalog.set_config('extra_float_digits', '1', true),
        pg_catalog.set_config('transaction_read_only', 'on', true)
 """
 # The values that are neither NULL nor special (spec section 2).
 _ORDINARY: Final = {
     "numeric": "s.v IS NOT NULL AND s.v NOT IN ('NaN', 'Infinity', '-Infinity')",
+    "float4": "s.v IS NOT NULL AND s.v NOT IN ('NaN', 'Infinity', '-Infinity')",
+    "float8": "s.v IS NOT NULL AND s.v NOT IN ('NaN', 'Infinity', '-Infinity')",
     "date": "s.v IS NOT NULL AND pg_catalog.isfinite(s.v)",
     "timestamp": "s.v IS NOT NULL AND pg_catalog.isfinite(s.v)",
     "timestamptz": "s.v IS NOT NULL AND pg_catalog.isfinite(s.v)",

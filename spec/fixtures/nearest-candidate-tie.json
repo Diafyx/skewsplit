@@ -24,7 +24,7 @@
     }
   },
   "expected": {
-    "spec_version": "1.2",
+    "spec_version": "1.3",
     "column": "seq",
     "type": "int4",
     "requested_partitions": 2,

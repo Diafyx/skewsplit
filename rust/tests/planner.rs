@@ -76,7 +76,7 @@ fn section_1() -> Value {
 
 #[test]
 fn the_example_of_section_10() {
-    let expected = r#"{"spec_version": "1.2", "column": "customer_id", "type": "int4", "requested_partitions": 4, "planned_partitions": 4, "rows": {"total": 1060, "null": 100, "non_null": 960}, "predicates": [{"kind": "null", "sql": "\"customer_id\" IS NULL", "estimated_rows": 100}, {"kind": "range", "lower": null, "upper": {"op": "<", "value": "42"}, "sql": "\"customer_id\" < 42", "estimated_rows": 76}, {"kind": "value", "value": "42", "sql": "\"customer_id\" = 42", "estimated_rows": 500}, {"kind": "range", "lower": {"op": ">", "value": "42"}, "upper": {"op": "<", "value": "520"}, "sql": "\"customer_id\" > 42 AND \"customer_id\" < 520", "estimated_rows": 192}, {"kind": "range", "lower": {"op": ">=", "value": "520"}, "upper": null, "sql": "\"customer_id\" >= 520", "estimated_rows": 192}], "skew_score": 1.887, "warnings": [{"code": "dominant_value", "value": "42", "rows": 500, "message": "42 holds 500 rows, at least one partition's share; it cannot be split further on this column"}], "source": null}"#;
+    let expected = r#"{"spec_version": "1.3", "column": "customer_id", "type": "int4", "requested_partitions": 4, "planned_partitions": 4, "rows": {"total": 1060, "null": 100, "non_null": 960}, "predicates": [{"kind": "null", "sql": "\"customer_id\" IS NULL", "estimated_rows": 100}, {"kind": "range", "lower": null, "upper": {"op": "<", "value": "42"}, "sql": "\"customer_id\" < 42", "estimated_rows": 76}, {"kind": "value", "value": "42", "sql": "\"customer_id\" = 42", "estimated_rows": 500}, {"kind": "range", "lower": {"op": ">", "value": "42"}, "upper": {"op": "<", "value": "520"}, "sql": "\"customer_id\" > 42 AND \"customer_id\" < 520", "estimated_rows": 192}, {"kind": "range", "lower": {"op": ">=", "value": "520"}, "upper": null, "sql": "\"customer_id\" >= 520", "estimated_rows": 192}], "skew_score": 1.887, "warnings": [{"code": "dominant_value", "value": "42", "rows": 500, "message": "42 holds 500 rows, at least one partition's share; it cannot be split further on this column"}], "source": null}"#;
     assert_eq!(planned(&section_1()).to_json(None).unwrap(), expected);
 }
 
@@ -441,7 +441,7 @@ fn invalid_input_is_a_spec_error() {
     assert_eq!(
         error_value(&error).to_json(None).unwrap(),
         format!(
-            r#"{{"spec_version": "1.2", "error": {{"code": "invalid_partitions", "message": "{}"}}}}"#,
+            r#"{{"spec_version": "1.3", "error": {{"code": "invalid_partitions", "message": "{}"}}}}"#,
             error.message()
         )
     );

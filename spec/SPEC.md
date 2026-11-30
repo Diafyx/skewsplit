@@ -1,6 +1,6 @@
 # skewsplit behaviour spec
 
-Spec version: **1.2**
+Spec version: **1.3**
 
 This is the contract every skewsplit implementation follows. Given the same
 input, every implementation produces the same output, byte for byte in each
@@ -101,6 +101,8 @@ text and to SQL literals.
 | `timestamp` | Microseconds since 1970-01-01 00:00:00 | -62135596800000000 | 253402300799999999 |
 | `timestamptz` | Microseconds since 1970-01-01 00:00:00 UTC | -62135596800000000 | 253402300799999999 |
 | `uuid` | The value's 128-bit number minus 2^127 | -170141183460469231731687303715884105728 | 170141183460469231731687303715884105727 |
+| `float4` | The finite value's magnitude, with its sign | -2139095039 | 2139095039 |
+| `float8` | The finite value's magnitude, with its sign | -9218868437227405311 | 9218868437227405311 |
 
 Call these `MIN` and `MAX` for the input's type. A value whose ordinal falls
 outside them is the error `value_out_of_range`.
@@ -114,6 +116,19 @@ unsigned 128-bit numbers they spell, most significant byte first. Subtracting
 Every 128-bit number is a `uuid`, so the limits are
 `00000000-0000-0000-0000-000000000000` and
 `ffffffff-ffff-ffff-ffff-ffffffffffff`, and no `uuid` value is out of range.
+
+A `float4` or `float8` value is an IEEE 754 binary float of 32 or 64 bits.
+Its **magnitude** is the bits of its absolute value read as an unsigned
+integer, which increases with the absolute value. The ordinal of a finite
+value is its magnitude, negated for a negative value, so the order of the
+ordinals is the order of the values, and `-0` and `0`, which PostgreSQL
+treats as equal, both have ordinal 0. Every integer from `MIN` to `MAX` is
+the ordinal of one finite value; `MAX` is the magnitude of the largest,
+`3.4028235e+38` for `float4` and `1.7976931348623157e+308` for `float8`.
+`NaN`, `Infinity` and `-Infinity` have no ordinal. Interpolation (section 3)
+is linear in the ordinals, which for a float is linear in the value only
+between two powers of two
+([ADR 0006](../docs/adr/0006-float-ranges.md)).
 
 ### Text forms
 
@@ -129,13 +144,44 @@ the error `invalid_value`. Output values use the same form.
 | `timestamp` | `YYYY-MM-DD HH:MM:SS`, optionally followed by `.` and 1 to 6 digits. Hours 00 to 23, minutes and seconds 00 to 59. Output leaves out a zero fraction and trailing zeros of the fraction | `2026-11-18 15:30:00.25` |
 | `timestamptz` | The `timestamp` form followed by `+00` | `2026-11-18 15:30:00.25+00` |
 | `uuid` | `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`: 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12 | `a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11` |
+| `float4`, `float8` | The shortest digits that read back as the value, laid out as below; `-0` reads as 0. Output writes 0 as `0` | `0.1`, `-2.5`, `1e+06` (`float4`), `1000000` (`float8`), `1.5e-07` |
 
 PostgreSQL reads a `uuid` in other forms too, such as upper case, in braces or
 without hyphens, but prints only this one, so this is the only form the input
 may use.
 
-Infinite dates and timestamps, and `NaN` or infinite numerics, cannot appear in
-the input. Section 6 explains why the predicates still cover such rows.
+**Floats.** A text *reads back* as a float when the float nearest to the
+text's exact decimal value is that float; a text halfway between two floats
+reads as the one with an even magnitude. A text at least halfway from `MAX`'s
+value to 2^128 (`float4`) or 2^1024 (`float8`) reads as infinity, which has
+no ordinal. The text form of a nonzero
+float is found in two steps, as PostgreSQL 12 and later print a float with
+`extra_float_digits` set to 1 or more:
+
+1. **Digits.** Take the smallest `n` such that some decimal with `n`
+   significant digits reads back as the value. Of the decimals with `n`
+   significant digits that read back as it, take the one closest to the
+   value, and of two as close, the one whose last digit is even. Write its
+   digits `d1 d2 ... dk` without trailing zeros, and let `e` be the exponent
+   of `d1`, so that the decimal is `d1.d2...dk × 10^e`.
+2. **Layout.** With `P` 6 for `float4` and 15 for `float8`:
+   - when `-4 ≤ e < P`, the decimal without an exponent: `0.00d1d2...` when
+     `e < 0`, the digits with zeros up to the units when `e ≥ k - 1`, and
+     otherwise the digits with a point after `d(e+1)`;
+   - otherwise `d1`, then `.` and `d2...dk` if `k > 1`, then `e`, the sign of
+     `e` (`+` or `-`) and at least two digits of its absolute value:
+     `1e+06`, `1.5e-07`, `5e-324`.
+
+   A negative value has `-` in front.
+
+The input must be exactly this text, or `-0`; anything else is the error
+`invalid_value`, apart from a text of the right shape (`-?(0|[1-9][0-9]*)`,
+then optionally `.` and digits, then optionally `e`, a sign and 2 or 3
+digits, at most 32 characters in all) that reads as infinity, which is
+`value_out_of_range`.
+
+Infinite dates and timestamps, and `NaN` or infinite numerics and floats,
+cannot appear in the input. Section 6 explains why the predicates still cover such rows.
 
 **Examples.**
 
@@ -148,6 +194,12 @@ the input. Section 6 explains why the predicates still cover such rows.
 - `uuid` `80000000-0000-0000-0000-000000000000` has ordinal 0, and
   `7fffffff-ffff-ffff-ffff-ffffffffffff` has ordinal -1.
 - `uuid` `A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11` is `invalid_value` (upper case).
+- `float8` `1` has ordinal 4607182418800017408, and `-1` has ordinal
+  -4607182418800017408. `float4` `0.1` has ordinal 1036831949.
+- `float4` 33539.0625 is written `33539.062`: `33539.062` and `33539.063` are
+  as close, and 2 is even.
+- `float4` `1000000` is `invalid_value` (written `1e+06`), and so is `float8`
+  `0.10` (written `0.1`). `float4` `1e+39` is `value_out_of_range`.
 
 ### Why integers
 
@@ -311,10 +363,14 @@ Its upper end is a split point or a dominant value (`<`), or open.
 - The column is written in double quotes, with every `"` inside doubled:
   `customer_id` becomes `"customer_id"`, and `a"b` becomes `"a""b"`.
 - Integers and numerics are written in their text form: `42`, `-5`, `12.50`.
-- Dates, timestamps and uuids are quoted, with a cast:
+- Dates, timestamps, uuids and floats are quoted, with a cast:
   `'2026-11-18'::date`, `'2026-11-18 15:30:00'::timestamp`,
   `'2026-11-18 15:30:00+00'::timestamptz`,
-  `'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid`.
+  `'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid`, `'0.1'::float4`,
+  `'0.1'::float8`. A float needs the cast: a bare `0.1` is a `numeric`, which
+  PostgreSQL compares with a `float4` column as `float8`, and `0.1` as a
+  `float4` is not equal to `0.1` as a `float8`, so `c = 0.1` would match no
+  row.
 - Single spaces separate the parts, and `AND` joins two comparisons. There
   are no parentheses. None are needed: no predicate contains `OR`, so a
   predicate can be combined with other conditions using `AND` as it is.
@@ -364,8 +420,8 @@ This uses only that the comparison operators order the column type totally,
 which holds for every supported type in PostgreSQL. It does not depend on the
 statistics: values that the statistics never saw, rows added after planning,
 and PostgreSQL's special values (`infinity`, `-infinity`, and `NaN` for
-`numeric`, which sorts above every number) all fall into exactly one
-predicate. The estimates can be wrong; the coverage cannot.
+`numeric` and the floats, which sorts above every number) all fall into
+exactly one predicate. The estimates can be wrong; the coverage cannot.
 
 **Example.** For the plan in section 5, value 41 matches only `< 42`, value 42
 only `= 42`, value 43 only `> 42 AND < 520`, value 520 only `>= 520`, and NULL
@@ -467,7 +523,7 @@ A plan is one JSON object. For the input in section 1:
 
 ```json
 {
-  "spec_version": "1.2",
+  "spec_version": "1.3",
   "column": "customer_id",
   "type": "int4",
   "requested_partitions": 4,
@@ -501,7 +557,7 @@ A plan is one JSON object. For the input in section 1:
 - `skew_score` is a JSON number equal to `k / 1000`, or `null`.
 - `source` is the input's `source`, or `null` when the input has none.
 - The order of keys in an object does not matter; the order of arrays does.
-- An error is the object `{"spec_version": "1.2", "error": {"code": ..., "message": ...}}`.
+- An error is the object `{"spec_version": "1.3", "error": {"code": ..., "message": ...}}`.
 
 ## 11. Versioning
 
@@ -517,7 +573,7 @@ follows, and every plan carries it in `spec_version`.
 **Example.** Supporting `uuid` columns was a minor change: 1.1 to 1.2. A
 `uuid` input was the error `unsupported_type` before, so no earlier output
 changed. Rounding the targets in section 4.3 up instead of down changes
-existing plans, so it would be a major change: 1.2 to 2.0.
+existing plans, so it would be a major change: 1.3 to 2.0.
 
 A reader of version `X.Y` reads every plan of version `X.Z` with `Z ≤ Y`.
 
@@ -526,6 +582,7 @@ A reader of version `X.Y` reads every plan of version `X.Z` with `Z ≤ Y`.
 | 1.0 | The first version |
 | 1.1 | [Section 14](#14-distribution-from-a-sample): the input from a sample of the column. [Section 15](#15-exact-quantiles): the input from every row. [Section 16](#16-hash-predicates): hash predicates for columns without a usable order. [Section 17](#17-choosing-a-strategy): choosing a strategy. [Section 18](#18-filtered-reads): filtered reads |
 | 1.2 | [Section 2](#2-types-and-ordinals): `uuid` columns, split into ranges on their 128-bit value ([ADR 0004](../docs/adr/0004-uuid-ranges.md)) |
+| 1.3 | [Section 2](#2-types-and-ordinals): `float4` and `float8` columns, split into ranges on their finite values, with `NaN`, `Infinity` and `-Infinity` as special values ([ADR 0006](../docs/adr/0006-float-ranges.md)) |
 
 The fixtures in `spec/fixtures/` belong to the version in this file. A change
 to the spec changes the fixtures in the same pull request. Once a release
@@ -626,8 +683,8 @@ rational numbers; `round(x)` is `floor(x + 1/2)`.
 Values are read as in section 12 and written in the output form of section 2.
 
 **Special values.** For `date`, `timestamp` and `timestamptz` these are
-`infinity` and `-infinity`; for `numeric`, `NaN`, `Infinity` and
-`-Infinity`. The integer types and `uuid` have none. They have no ordinal
+`infinity` and `-infinity`; for `numeric`, `float4` and `float8`, `NaN`,
+`Infinity` and `-Infinity`. The integer types and `uuid` have none. They have no ordinal
 (section 2), so they are left out of the estimate, although the predicates
 still cover their rows (section 6):
 
@@ -792,7 +849,7 @@ entry of `sample_values`. It must be at most 2^63 - 1.
 
 **Special values.** As in section 13, `infinity` and `-infinity` for `date`,
 `timestamp` and `timestamptz`, and `NaN`, `Infinity` and `-Infinity` for
-`numeric`, have no ordinal. They are left out of the estimate, and
+`numeric`, `float4` and `float8`, have no ordinal. They are left out of the estimate, and
 `unestimated_rows` is `scale` of their sampled rows. The predicates still
 cover them (section 6).
 

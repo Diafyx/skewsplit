@@ -333,6 +333,85 @@ driver takes from each executor's JVM. For such a column, fix the time zone
 in the JDBC URL, for example `?options=-c%20TimeZone=UTC`. Spec section 16
 lists the settings that matter.
 
+## Splitting a dominant value
+
+A dominant value gets a single predicate, such as `"customer_id" = 42`, and
+the warning `dominant_value`. Its task reads all of the value's rows, so it is
+often the slowest of the read. No predicate on `customer_id` alone can split
+it, but another column can, such as `created_at`
+([ADR 0005](docs/adr/0005-dominant-value-second-column.md)):
+
+1. Plan the second column for the value's rows only, with the value's
+   predicate as the filter (see [Filtered reads](#filtered-reads)). Use
+   `strategy="sample"` or `"exact"`: `pg_stats` describes the whole table and
+   ignores the filter. `method="hash"` works for a second column of any type.
+2. In place of the value's predicate, read with the value's predicate joined
+   by `AND` to each predicate of the second plan, its NULL predicate included.
+3. Check the combined list with `verify` and counts.
+
+Every row of the value still matches exactly one predicate: the second plan's
+NULL predicate takes the rows where `created_at` is NULL, and no predicate has
+an `OR` that `AND` could change.
+
+The planner shows the join without a database. Here the 500 rows of the value
+42, from the quick start, are planned on `created_on`, which is NULL in 20 of
+them:
+
+```python
+>>> value = next(part for part in plan.parts if part.kind == "value")
+>>> inner = skewsplit.plan(
+...     {
+...         "column": "created_on",
+...         "type": "date",
+...         "null_rows": 20,
+...         "mcv": [],
+...         "histogram": {"bounds": ["2026-01-01", "2026-07-01", "2027-01-01"], "rows": 480},
+...     },
+...     2,
+... )
+>>> for predicate in inner.predicates:
+...     print(f"{value.sql} AND {predicate}")
+"customer_id" = 42 AND "created_on" IS NULL
+"customer_id" = 42 AND "created_on" < '2026-07-01'::date
+"customer_id" = 42 AND "created_on" >= '2026-07-01'::date
+
+```
+
+On the table, for every dominant value of the plan:
+
+```python
+from skewsplit import postgres
+
+dsn, table, partitions = "host=db dbname=shop user=reader", "public.orders", 16
+plan = postgres.plan(dsn, table, "customer_id", partitions)
+predicates = []
+for part in plan.parts:
+    if part.kind != "value":
+        predicates.append(part.sql)
+        continue
+    # About as many predicates as the value has partitions' shares of rows.
+    shares = max(2, part.estimated_rows * partitions // plan.total_rows)
+    inner = postgres.plan(dsn, table, "created_at", shares, strategy="sample", where=part.sql)
+    predicates += [f"{part.sql} AND {predicate}" for predicate in inner.predicates]
+found = postgres.verify(dsn, table, "customer_id", predicates, counts=True)
+assert found.ok, found
+df = spark.read.jdbc(url, table, predicates=predicates, properties=properties)
+```
+
+On the command line, `jq` joins the two JSON plans, here for the value 42:
+
+```sh
+skewsplit plan --table public.orders --column customer_id --partitions 16 --format json > plan.json
+skewsplit plan --table public.orders --column created_at --partitions 4 --strategy sample --where '"customer_id" = 42' --format json > inner.json
+jq --slurpfile inner inner.json '.predicates |= map(if .sql == "\"customer_id\" = 42" then ($inner[0].predicates[] | .sql = "\"customer_id\" = 42 AND " + .sql) else . end)' plan.json > combined.json
+skewsplit verify --table public.orders --plan combined.json --counts
+```
+
+`combined.json` then holds the predicates to read with. The read has more
+tasks than `--partitions`: the value's one predicate became several. The
+combined plan has no estimates of its own, apart from each predicate's, so
+`verify --counts` measures its real sizes and skew.
+
 ## Limitations
 
 - **Statistics.** A plan from `pg_stats` is as balanced as the statistics are
@@ -355,7 +434,8 @@ lists the settings that matter.
   only as accurate as at the time it read the table.
 - **Dominant values.** A value with at least one partition's share of the rows
   gets its own `col = value` predicate and the warning `dominant_value`. No
-  plan on this column can make that partition smaller. With too few
+  plan on this column can make that partition smaller, but a second column
+  can ([Splitting a dominant value](#splitting-a-dominant-value)). With too few
   partitions to give it a predicate of its own, the warning is
   `dominant_value_not_isolated`.
 - **NULL rows** always get their own predicate. When they hold more than one

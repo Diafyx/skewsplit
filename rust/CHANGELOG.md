@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.0](https://github.com/Diafyx/skewsplit/compare/rust-v0.2.0...rust-v0.3.0) (2026-11-30)
+
+
+### Features
+
+* **cli:** plan from PostgreSQL's statistics or a sample with the Rust command line ([#141](https://github.com/Diafyx/skewsplit/issues/141)) ([7771c65](https://github.com/Diafyx/skewsplit/commit/7771c65015f8db3905c2cb39776a85918ee8a2e1))
+* **cli:** plan hash predicates with the Rust command line ([#148](https://github.com/Diafyx/skewsplit/issues/148)) ([8916661](https://github.com/Diafyx/skewsplit/commit/891666129b45f00958b6febf22c3ba984a8624f9)), closes [#143](https://github.com/Diafyx/skewsplit/issues/143)
+* **rust:** build a planner input in code, and document the library ([#139](https://github.com/Diafyx/skewsplit/issues/139)) ([cd1d2ab](https://github.com/Diafyx/skewsplit/commit/cd1d2ab80cdbc32ac228bbcee6646d4ab86d907e)), closes [#137](https://github.com/Diafyx/skewsplit/issues/137)
+
 ## [0.2.0](https://github.com/Diafyx/skewsplit/compare/rust-v0.1.0...rust-v0.2.0) (2026-11-27)
 
 

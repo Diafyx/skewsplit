@@ -34,10 +34,11 @@ _TYPES: Final = {
     1082: "date",
     1114: "timestamp",
     1184: "timestamptz",
+    2950: "uuid",
 }
 _SUPPORTED: Final = (
-    "smallint, integer, bigint, numeric with a declared scale, date, timestamp"
-    " and timestamp with time zone"
+    "smallint, integer, bigint, numeric with a declared scale, date, timestamp,"
+    " timestamp with time zone and uuid"
 )
 # pg_stats has rows for these kinds of relation only.
 _TABLE_KINDS: Final = frozenset("rpmf")
@@ -156,7 +157,7 @@ def find_column(
             ``partitionColumn``.
         any_type: Accept a column of any type, for hash predicates (spec
             section 16). A type the planner cannot split then keeps the
-            database's name for it, such as ``uuid``, and no scale.
+            database's name for it, such as ``text``, and no scale.
 
     Raises:
         CatalogError: If the table or column does not exist, the column's

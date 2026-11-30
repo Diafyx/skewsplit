@@ -1,12 +1,13 @@
 """Properties of the value codecs, checked against independent oracles.
 
-The oracles are the standard library's own date arithmetic, ``Decimal`` and
-``int``. None of them shares code with the codecs.
+The oracles are the standard library's own date arithmetic, ``Decimal``,
+``int`` and ``uuid``. None of them shares code with the codecs.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import uuid
 from decimal import Decimal
 
 from hypothesis import given
@@ -19,7 +20,7 @@ from skewsplit.core.errors import SpecError
 EPOCH = dt.datetime.combine(dt.date(1970, 1, 1), dt.time())
 MICROSECOND = dt.timedelta(microseconds=1)
 INT64 = (-(2**63), 2**63 - 1)
-FIXED_TYPES = ("int2", "int4", "int8", "date", "timestamp", "timestamptz")
+FIXED_TYPES = ("int2", "int4", "int8", "date", "timestamp", "timestamptz", "uuid")
 SCALES = st.sampled_from([0, 1, 2, 6, 18, 19, 25, 1000])
 
 
@@ -42,8 +43,8 @@ def test_every_ordinal_round_trips_through_text(data: st.DataObject) -> None:
 def test_order_of_ordinals_is_order_of_values(data: st.DataObject) -> None:
     codec = data.draw(codecs())
     a, b = (data.draw(st.integers(codec.min_ordinal, codec.max_ordinal)) for _ in range(2))
-    # Canonical date and timestamp text sorts like the value; numbers sort as Decimal.
-    if codec.type_name in {"date", "timestamp", "timestamptz"}:
+    # Canonical date, timestamp and uuid text sorts like the value; numbers sort as Decimal.
+    if codec.type_name in {"date", "timestamp", "timestamptz", "uuid"}:
         assert (a < b) == (codec.text(a) < codec.text(b))
     else:
         assert (a < b) == (Decimal(codec.text(a)) < Decimal(codec.text(b)))
@@ -116,6 +117,26 @@ def test_timestamps_match_datetime(moment: dt.datetime, digits: int, type_name: 
     assert ordinal == (moment - EPOCH) // MICROSECOND
     canonical = timestamp_text(moment, 6).rstrip("0") if kept else timestamp_text(moment, 0)
     assert codec.text(ordinal) == canonical + suffix
+
+
+@given(st.uuids(allow_nil=True))
+def test_uuids_match_uuid(value: uuid.UUID) -> None:
+    codec = codec_for("uuid", None)
+    ordinal = codec.parse(str(value))
+    assert ordinal == value.int - 2**127
+    assert codec.text(ordinal) == str(value)
+
+
+# Python's UUID reads the forms PostgreSQL reads (upper case, braces, no
+# hyphens) and prints the one PostgreSQL prints; only that one is accepted.
+@given(st.text(alphabet="0123456789abcdefABCDEF-{}:urn ", max_size=45) | st.uuids().map(str))
+def test_uuids_are_read_only_in_the_form_postgres_prints(text: str) -> None:
+    try:
+        canonical: str | None = str(uuid.UUID(text))
+    except ValueError:
+        canonical = None
+    accepted = outcome(codec_for("uuid", None), text) != "invalid_value"
+    assert accepted == (canonical == text)
 
 
 @given(st.dates())

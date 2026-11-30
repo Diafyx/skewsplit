@@ -1,6 +1,6 @@
 # skewsplit behaviour spec
 
-Spec version: **1.1**
+Spec version: **1.2**
 
 This is the contract every skewsplit implementation follows. Given the same
 input, every implementation produces the same output, byte for byte in each
@@ -100,12 +100,20 @@ text and to SQL literals.
 | `date` | Days since 1970-01-01 | -719162 (0001-01-01) | 2932896 (9999-12-31) |
 | `timestamp` | Microseconds since 1970-01-01 00:00:00 | -62135596800000000 | 253402300799999999 |
 | `timestamptz` | Microseconds since 1970-01-01 00:00:00 UTC | -62135596800000000 | 253402300799999999 |
+| `uuid` | The value's 128-bit number minus 2^127 | -170141183460469231731687303715884105728 | 170141183460469231731687303715884105727 |
 
 Call these `MIN` and `MAX` for the input's type. A value whose ordinal falls
 outside them is the error `value_out_of_range`.
 
 Dates use the proleptic Gregorian calendar, as PostgreSQL does. The timestamp
 limits are 0001-01-01 00:00:00 and 9999-12-31 23:59:59.999999.
+
+PostgreSQL orders `uuid` values by their 16 bytes, which is the order of the
+unsigned 128-bit numbers they spell, most significant byte first. Subtracting
+2^127 keeps that order and makes the ordinals run from -2^127 to 2^127 - 1.
+Every 128-bit number is a `uuid`, so the limits are
+`00000000-0000-0000-0000-000000000000` and
+`ffffffff-ffff-ffff-ffff-ffffffffffff`, and no `uuid` value is out of range.
 
 ### Text forms
 
@@ -120,6 +128,11 @@ the error `invalid_value`. Output values use the same form.
 | `date` | `YYYY-MM-DD`, a real calendar date | `2026-11-18` |
 | `timestamp` | `YYYY-MM-DD HH:MM:SS`, optionally followed by `.` and 1 to 6 digits. Hours 00 to 23, minutes and seconds 00 to 59. Output leaves out a zero fraction and trailing zeros of the fraction | `2026-11-18 15:30:00.25` |
 | `timestamptz` | The `timestamp` form followed by `+00` | `2026-11-18 15:30:00.25+00` |
+| `uuid` | `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`: 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12 | `a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11` |
+
+PostgreSQL reads a `uuid` in other forms too, such as upper case, in braces or
+without hyphens, but prints only this one, so this is the only form the input
+may use.
 
 Infinite dates and timestamps, and `NaN` or infinite numerics, cannot appear in
 the input. Section 6 explains why the predicates still cover such rows.
@@ -132,13 +145,21 @@ the input. Section 6 explains why the predicates still cover such rows.
   `-0.07`.
 - `numeric` with `scale` 2: `0.125` is `invalid_value` (three digits after the
   point).
+- `uuid` `80000000-0000-0000-0000-000000000000` has ordinal 0, and
+  `7fffffff-ffff-ffff-ffff-ffffffffffff` has ordinal -1.
+- `uuid` `A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11` is `invalid_value` (upper case).
 
 ### Why integers
 
 With every quantity an integer and every division a floor division, two
 implementations cannot differ by rounding. The largest intermediate product in
-this spec is a row count (below 2^63) times an ordinal difference (below
-2^64), which fits in a signed 128-bit integer.
+this spec is a row count (below 2^63) times an ordinal difference, in the
+rows of a bucket below a point (section 3). For every type but `uuid`, the
+difference is below 2^64, so the product fits in a signed 128-bit integer. For
+`uuid`, the difference is below 2^128 and the product below
+2^63 × 2^128 = 2^191, so an implementation with integers of a fixed width needs
+wider arithmetic for that product. The difference itself fits in an unsigned
+128-bit integer, and the ordinals in a signed one.
 
 ## 3. The estimate model
 
@@ -290,9 +311,10 @@ Its upper end is a split point or a dominant value (`<`), or open.
 - The column is written in double quotes, with every `"` inside doubled:
   `customer_id` becomes `"customer_id"`, and `a"b` becomes `"a""b"`.
 - Integers and numerics are written in their text form: `42`, `-5`, `12.50`.
-- Dates and timestamps are quoted, with a cast:
+- Dates, timestamps and uuids are quoted, with a cast:
   `'2026-11-18'::date`, `'2026-11-18 15:30:00'::timestamp`,
-  `'2026-11-18 15:30:00+00'::timestamptz`.
+  `'2026-11-18 15:30:00+00'::timestamptz`,
+  `'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid`.
 - Single spaces separate the parts, and `AND` joins two comparisons. There
   are no parentheses. None are needed: no predicate contains `OR`, so a
   predicate can be combined with other conditions using `AND` as it is.
@@ -445,7 +467,7 @@ A plan is one JSON object. For the input in section 1:
 
 ```json
 {
-  "spec_version": "1.1",
+  "spec_version": "1.2",
   "column": "customer_id",
   "type": "int4",
   "requested_partitions": 4,
@@ -479,7 +501,7 @@ A plan is one JSON object. For the input in section 1:
 - `skew_score` is a JSON number equal to `k / 1000`, or `null`.
 - `source` is the input's `source`, or `null` when the input has none.
 - The order of keys in an object does not matter; the order of arrays does.
-- An error is the object `{"spec_version": "1.1", "error": {"code": ..., "message": ...}}`.
+- An error is the object `{"spec_version": "1.2", "error": {"code": ..., "message": ...}}`.
 
 ## 11. Versioning
 
@@ -492,9 +514,10 @@ follows, and every plan carries it in `spec_version`.
   object keys, such as a new optional input field or a new type. Readers must
   ignore keys they do not know.
 
-**Example.** Supporting a `uuid` column would be a minor change: 1.1 to 1.2.
-Rounding the targets in section 4.3 up instead of down changes existing plans,
-so it would be a major change: 1.1 to 2.0.
+**Example.** Supporting `uuid` columns was a minor change: 1.1 to 1.2. A
+`uuid` input was the error `unsupported_type` before, so no earlier output
+changed. Rounding the targets in section 4.3 up instead of down changes
+existing plans, so it would be a major change: 1.2 to 2.0.
 
 A reader of version `X.Y` reads every plan of version `X.Z` with `Z ≤ Y`.
 
@@ -502,6 +525,7 @@ A reader of version `X.Y` reads every plan of version `X.Z` with `Z ≤ Y`.
 |---------|--------|
 | 1.0 | The first version |
 | 1.1 | [Section 14](#14-distribution-from-a-sample): the input from a sample of the column. [Section 15](#15-exact-quantiles): the input from every row. [Section 16](#16-hash-predicates): hash predicates for columns without a usable order. [Section 17](#17-choosing-a-strategy): choosing a strategy. [Section 18](#18-filtered-reads): filtered reads |
+| 1.2 | [Section 2](#2-types-and-ordinals): `uuid` columns, split into ranges on their 128-bit value ([ADR 0004](../docs/adr/0004-uuid-ranges.md)) |
 
 The fixtures in `spec/fixtures/` belong to the version in this file. A change
 to the spec changes the fixtures in the same pull request. Once a release
@@ -603,9 +627,9 @@ Values are read as in section 12 and written in the output form of section 2.
 
 **Special values.** For `date`, `timestamp` and `timestamptz` these are
 `infinity` and `-infinity`; for `numeric`, `NaN`, `Infinity` and
-`-Infinity`. The integer types have none. They have no ordinal (section 2),
-so they are left out of the estimate, although the predicates still cover
-their rows (section 6):
+`-Infinity`. The integer types and `uuid` have none. They have no ordinal
+(section 2), so they are left out of the estimate, although the predicates
+still cover their rows (section 6):
 
 - A common value that is special is left out, with its rows.
 - In the histogram, special values sort first (`-infinity`) or last, so take
@@ -950,8 +974,8 @@ query that reads the bounds, and that query leaves out the common values.
 
 ## 16. Hash predicates
 
-A column whose type has no order the planner can use, such as `text`, `uuid`
-or `boolean`, can still be split by hashing its values: each predicate takes
+A column whose type has no order the planner can use, such as `text` or
+`boolean`, can still be split by hashing its values: each predicate takes
 one remainder of a hash of the value's text. No index on the column can serve
 such a predicate, so every partition's query reads the whole table, and `N`
 predicates read it `N` times. Where the type allows them, the ranges of

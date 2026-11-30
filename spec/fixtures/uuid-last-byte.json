@@ -1,0 +1,59 @@
+{
+  "description": "Time-ordered (version 7) uuids that differ only in the last byte: one bucket of 32 rows over ...8c00 to ...8c10, 16 ordinals. With N = 2 the target is 16 rows, reached at 32 x 8 / 16 = 16, so the split point is ...8c08.",
+  "input": {
+    "column": "id",
+    "type": "uuid",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c00",
+        "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c10"
+      ],
+      "rows": 32
+    }
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "column": "id",
+    "type": "uuid",
+    "requested_partitions": 2,
+    "planned_partitions": 2,
+    "rows": {
+      "total": 32,
+      "null": 0,
+      "non_null": 32
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"id\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c08"
+        },
+        "sql": "\"id\" < '0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c08'::uuid",
+        "estimated_rows": 16
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c08"
+        },
+        "upper": null,
+        "sql": "\"id\" >= '0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c08'::uuid",
+        "estimated_rows": 16
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

@@ -186,7 +186,7 @@ fn each_problem_has_its_error_code() {
             Some(ErrorCode::InvalidColumn),
         ),
         (
-            &[("type", Some(r#""uuid""#))],
+            &[("type", Some(r#""boolean""#))],
             Some(ErrorCode::UnsupportedType),
         ),
         (
@@ -343,7 +343,7 @@ fn messages_are_python_s() {
                 ("type", Some(r#""text""#)),
                 ("scale", Some("123456789012345678901234567890")),
             ],
-            "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, numeric",
+            "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, numeric",
         ),
         (
             &[

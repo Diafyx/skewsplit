@@ -88,9 +88,9 @@ def run(
 
 def test_a_column_of_any_type_is_verified() -> None:
     # Hash predicates (spec section 16) split columns the planner cannot range-split.
-    uuid_row = (16384, "r", "sales", "Orders", QUALIFIED, False, 2950, -1, "uuid", True)
+    text_row = (16384, "r", "sales", "Orders", QUALIFIED, False, 25, -1, "text", True)
     hashed = '((pg_catalog.hashtextextended("id"::text, 0) % 2) + 2) % 2 = 0'
-    fake = FakeConnection(uuid_row, None, (10, 0, 0))
+    fake = FakeConnection(text_row, None, (10, 0, 0))
     conn = cast("psycopg.Connection[Any]", fake)
     found = verify(conn, QUALIFIED, "id", ['"id" IS NULL', hashed])
     assert found == Verification(QUALIFIED, 10, 0, 0, None)

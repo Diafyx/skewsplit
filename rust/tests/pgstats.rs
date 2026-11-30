@@ -130,7 +130,7 @@ fn checks_after_the_shape_in_python_s_order() {
         error(&stats(r#"{"type": "text", "reltuples": []}"#)),
         (
             ErrorCode::UnsupportedType,
-            "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, numeric".to_owned()
+            "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, numeric".to_owned()
         )
     );
     assert_eq!(

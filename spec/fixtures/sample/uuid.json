@@ -1,0 +1,68 @@
+{
+  "description": "A uuid sample. n = 1 + 3 + 5 = 9 and S = 8, so 7fffffff-... with 3 sampled rows is common (3 x 1000 >= 8) and has (2 x 3 x 900 + 9) / 18 = 300 rows. The other five values are sorted by ordinal: ffffffff-... is the largest, 2^127 - 1, and 00000000-... the smallest, -2^127. h = 5, m = 4 and the bounds are positions 0 to 4. null_rows = (2 x 1 x 900 + 9) / 18 = 100, H = 900 - 100 - 300 = 500.",
+  "input": {
+    "column": "id",
+    "type": "uuid",
+    "partitions": 3,
+    "rows_estimate": 900,
+    "sample_null_rows": 1,
+    "sample_values": [
+      {
+        "value": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "rows": 1
+      },
+      {
+        "value": "7fffffff-ffff-ffff-ffff-ffffffffffff",
+        "rows": 3
+      },
+      {
+        "value": "80000000-0000-0000-0000-000000000000",
+        "rows": 1
+      },
+      {
+        "value": "00000000-0000-0000-0000-000000000000",
+        "rows": 1
+      },
+      {
+        "value": "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+        "rows": 1
+      },
+      {
+        "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d",
+        "rows": 1
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "input": {
+      "column": "id",
+      "type": "uuid",
+      "partitions": 3,
+      "null_rows": 100,
+      "mcv": [
+        {
+          "value": "7fffffff-ffff-ffff-ffff-ffffffffffff",
+          "rows": 300
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "00000000-0000-0000-0000-000000000000",
+          "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d",
+          "80000000-0000-0000-0000-000000000000",
+          "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+          "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        ],
+        "rows": 500
+      },
+      "source": {
+        "statistics": "sample",
+        "rows_estimate": 900,
+        "sample_rows": 9,
+        "unestimated_rows": 0,
+        "warnings": []
+      }
+    }
+  }
+}

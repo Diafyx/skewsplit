@@ -38,7 +38,7 @@ out of date, plan from a sample of the table instead:
 plan = postgres.plan(dsn, "public.orders", "customer_id", 16, strategy="sample", seed=7)
 ```
 
-For a column of another type, such as `text` or `uuid`, `method="hash"` plans
+For a column of another type, such as `text` or `boolean`, `method="hash"` plans
 hash predicates; every partition then reads the whole table.
 
 `strategy="auto"` chooses for you: the statistics when they are fresh, a

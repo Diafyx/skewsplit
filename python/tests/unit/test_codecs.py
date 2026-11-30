@@ -47,6 +47,12 @@ def parse_error(type_name: str, text: str, scale: int | None = None) -> SpecErro
             (-62135596800000000, 253402300799999999),
             ("0001-01-01 00:00:00+00", "9999-12-31 23:59:59.999999+00"),
         ),
+        (
+            "uuid",
+            None,
+            (-(2**127), 2**127 - 1),
+            ("00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"),
+        ),
     ],
 )
 def test_limits(
@@ -85,6 +91,17 @@ def test_limits(
         ("numeric", 1000, "0." + "0" * 999 + "1", 1, None),
         ("int4", None, "-5", -5, None),
         ("int2", None, "0", 0, None),
+        ("uuid", None, "80000000-0000-0000-0000-000000000000", 0, None),
+        ("uuid", None, "7fffffff-ffff-ffff-ffff-ffffffffffff", -1, None),
+        ("uuid", None, "80000000-0000-0000-0000-0000000000ff", 255, None),
+        # The value's number, 0xa0eebc99..., minus 2^127: the top bit flips.
+        (
+            "uuid",
+            None,
+            "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            0x20EEBC999C0B4EF8BB6D6BB9BD380A11,
+            None,
+        ),
     ],
 )
 def test_parse_and_text(
@@ -105,6 +122,12 @@ def test_parse_and_text(
         ("date", None, "2026-11-18", "'2026-11-18'::date"),
         ("timestamp", None, "2026-11-18 15:30:00", "'2026-11-18 15:30:00'::timestamp"),
         ("timestamptz", None, "2026-11-18 15:30:00+00", "'2026-11-18 15:30:00+00'::timestamptz"),
+        (
+            "uuid",
+            None,
+            "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid",
+        ),
     ],
 )
 def test_literal(type_name: str, scale: int | None, text: str, literal: str) -> None:
@@ -170,6 +193,31 @@ def test_literal(type_name: str, scale: int | None, text: str, literal: str) -> 
                 "2026-11-18 15:30:00.5 +00",
             )
         ),
+        *(
+            ("uuid", None, text)
+            for text in (
+                "",
+                "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380A11",
+                "{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}",
+                "a0eebc999c0b4ef8bb6d6bb9bd380a11",
+                "a0eebc99-9c0b4ef8-bb6d-6bb9bd380a11",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a111",
+                "a0eebc99-9c0b-4ef8-bb6d6-bb9bd380a11",
+                "a0eebc9-99c0b-4ef8-bb6d-6bb9bd380a11",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1g",
+                "a0eebc99_9c0b_4ef8_bb6d_6bb9bd380a11",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11\n",
+                " a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd38" + FULLWIDTH_ONE + "a11",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1/",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1:",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a1`",
+                "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a-1",
+                "a0eebc9909c0b-4ef8-bb6d-6bb9bd380a11",
+            )
+        ),
     ],
 )
 def test_text_outside_the_form_is_invalid_value(
@@ -222,6 +270,13 @@ def test_values_beyond_the_type_are_out_of_range(
     type_name: str, scale: int | None, text: str
 ) -> None:
     assert parse_error(type_name, text, scale).code == "value_out_of_range"
+
+
+def test_the_uuid_message_names_its_form() -> None:
+    assert parse_error("uuid", "x").message == (
+        "'x' is not a valid uuid value: expected 32 lowercase hexadecimal digits in groups"
+        " of 8, 4, 4, 4 and 12, such as a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+    )
 
 
 def test_messages_shorten_long_values() -> None:

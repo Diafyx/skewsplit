@@ -1,0 +1,88 @@
+{
+  "description": "Random (version 4) uuids spread over every 128-bit value. The ordinal of a uuid is its number minus 2^127, so the bounds 00000000-..., 40000000-..., 80000000-..., c0000000-... and ffffffff-... are the ordinals -2^127, -2^126, 0, 2^126 and 2^127 - 1. Four buckets of 1000 rows; the targets 1000, 2000 and 3000 are first reached at the inner bounds, which become the split points. Literals are quoted with ::uuid.",
+  "input": {
+    "column": "id",
+    "type": "uuid",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "00000000-0000-0000-0000-000000000000",
+        "40000000-0000-0000-0000-000000000000",
+        "80000000-0000-0000-0000-000000000000",
+        "c0000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff"
+      ],
+      "rows": 4000
+    }
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "column": "id",
+    "type": "uuid",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 4000,
+      "null": 0,
+      "non_null": 4000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"id\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "40000000-0000-0000-0000-000000000000"
+        },
+        "sql": "\"id\" < '40000000-0000-0000-0000-000000000000'::uuid",
+        "estimated_rows": 1000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "40000000-0000-0000-0000-000000000000"
+        },
+        "upper": {
+          "op": "<",
+          "value": "80000000-0000-0000-0000-000000000000"
+        },
+        "sql": "\"id\" >= '40000000-0000-0000-0000-000000000000'::uuid AND \"id\" < '80000000-0000-0000-0000-000000000000'::uuid",
+        "estimated_rows": 1000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "80000000-0000-0000-0000-000000000000"
+        },
+        "upper": {
+          "op": "<",
+          "value": "c0000000-0000-0000-0000-000000000000"
+        },
+        "sql": "\"id\" >= '80000000-0000-0000-0000-000000000000'::uuid AND \"id\" < 'c0000000-0000-0000-0000-000000000000'::uuid",
+        "estimated_rows": 1000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "c0000000-0000-0000-0000-000000000000"
+        },
+        "upper": null,
+        "sql": "\"id\" >= 'c0000000-0000-0000-0000-000000000000'::uuid",
+        "estimated_rows": 1000
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

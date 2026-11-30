@@ -1,0 +1,130 @@
+{
+  "description": "Both limits of uuid as dominant values, 00000000-0000-0000-0000-000000000000 (ordinal -2^127) and ffffffff-ffff-ffff-ffff-ffffffffffff (2^127 - 1), each with 1e12 of 5e12 rows (1e12 x 7 >= 5e12; N = 7 isolates up to 3). The histogram's one bucket, from the value after the smallest to the value before the largest, holds 3e12 rows over 2^128 - 3 ordinals, so the rows below a point are a product of up to 2^191 divided by 2^128 - 3. The middle segment gets 3 of the 5 ranges; the targets 1e12 and 2e12 give the split points a third and two thirds of the way. The ranges below the smallest and above the largest value hold 0 rows.",
+  "input": {
+    "column": "id",
+    "type": "uuid",
+    "partitions": 7,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "00000000-0000-0000-0000-000000000000",
+        "rows": 1000000000000
+      },
+      {
+        "value": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "rows": 1000000000000
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "00000000-0000-0000-0000-000000000001",
+        "ffffffff-ffff-ffff-ffff-fffffffffffe"
+      ],
+      "rows": 3000000000000
+    }
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "column": "id",
+    "type": "uuid",
+    "requested_partitions": 7,
+    "planned_partitions": 7,
+    "rows": {
+      "total": 5000000000000,
+      "null": 0,
+      "non_null": 5000000000000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"id\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "00000000-0000-0000-0000-000000000000"
+        },
+        "sql": "\"id\" < '00000000-0000-0000-0000-000000000000'::uuid",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "value",
+        "value": "00000000-0000-0000-0000-000000000000",
+        "sql": "\"id\" = '00000000-0000-0000-0000-000000000000'::uuid",
+        "estimated_rows": 1000000000000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "00000000-0000-0000-0000-000000000000"
+        },
+        "upper": {
+          "op": "<",
+          "value": "55555555-5555-5555-5555-555555555556"
+        },
+        "sql": "\"id\" > '00000000-0000-0000-0000-000000000000'::uuid AND \"id\" < '55555555-5555-5555-5555-555555555556'::uuid",
+        "estimated_rows": 1000000000000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "55555555-5555-5555-5555-555555555556"
+        },
+        "upper": {
+          "op": "<",
+          "value": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        },
+        "sql": "\"id\" >= '55555555-5555-5555-5555-555555555556'::uuid AND \"id\" < 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid",
+        "estimated_rows": 1000000000000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        },
+        "upper": {
+          "op": "<",
+          "value": "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        },
+        "sql": "\"id\" >= 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'::uuid AND \"id\" < 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid",
+        "estimated_rows": 1000000000000
+      },
+      {
+        "kind": "value",
+        "value": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "sql": "\"id\" = 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid",
+        "estimated_rows": 1000000000000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "ffffffff-ffff-ffff-ffff-ffffffffffff"
+        },
+        "upper": null,
+        "sql": "\"id\" > 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid",
+        "estimated_rows": 0
+      }
+    ],
+    "skew_score": 1.4,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "00000000-0000-0000-0000-000000000000",
+        "rows": 1000000000000
+      },
+      {
+        "code": "dominant_value",
+        "value": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "rows": 1000000000000
+      }
+    ],
+    "source": null
+  }
+}

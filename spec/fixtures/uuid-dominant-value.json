@@ -1,0 +1,91 @@
+{
+  "description": "A time-ordered (version 7) uuid key where one value holds 5000 of 9900 non-NULL rows (5000 x 4 >= 9900; N = 4 isolates 1). The 4900 histogram rows fill three buckets of 1633, 1633 and 1634 rows. The dominant value lies just above the second bound, so the segment below it holds the first bucket and less than one row of the second: 1633. The segment above holds 3267 rows and gets the extra range; its target 3267 / 2 = 1633 is first reached at the third bound. Skew score 5000 x 4 / 10000 = 2.0.",
+  "input": {
+    "column": "order_id",
+    "type": "uuid",
+    "partitions": 4,
+    "null_rows": 100,
+    "mcv": [
+      {
+        "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d",
+        "rows": 5000
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "018f0000-0000-7000-8000-000000000000",
+        "0190f3c2-0000-7000-8000-000000000000",
+        "0191a000-0000-7000-8000-000000000000",
+        "0192c000-0000-7000-8000-000000000000"
+      ],
+      "rows": 4900
+    }
+  },
+  "expected": {
+    "spec_version": "1.2",
+    "column": "order_id",
+    "type": "uuid",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 10000,
+      "null": 100,
+      "non_null": 9900
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"order_id\" IS NULL",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d"
+        },
+        "sql": "\"order_id\" < '0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d'::uuid",
+        "estimated_rows": 1633
+      },
+      {
+        "kind": "value",
+        "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d",
+        "sql": "\"order_id\" = '0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d'::uuid",
+        "estimated_rows": 5000
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d"
+        },
+        "upper": {
+          "op": "<",
+          "value": "0191a000-0000-7000-8000-000000000000"
+        },
+        "sql": "\"order_id\" > '0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d'::uuid AND \"order_id\" < '0191a000-0000-7000-8000-000000000000'::uuid",
+        "estimated_rows": 1633
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "0191a000-0000-7000-8000-000000000000"
+        },
+        "upper": null,
+        "sql": "\"order_id\" >= '0191a000-0000-7000-8000-000000000000'::uuid",
+        "estimated_rows": 1634
+      }
+    ],
+    "skew_score": 2.0,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "0190f3c2-5b7e-7c1a-9e0b-3d2f4a6b8c9d",
+        "rows": 5000
+      }
+    ],
+    "source": null
+  }
+}

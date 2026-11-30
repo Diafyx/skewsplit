@@ -11,7 +11,7 @@ table instead, for when the statistics are missing or out of date. With
 ``strategy="exact"``, they read every row, for when accuracy matters more than
 planning time: the queries scan the whole table three times and sort the
 column. With ``method="hash"``, :func:`plan` plans hash predicates instead,
-for a column of any type, such as ``text`` or ``uuid``; no index can serve
+for a column of any type, such as ``text`` or ``boolean``; no index can serve
 them, so each partition reads the whole table. ``where=`` plans and checks a
 filtered read; it is SQL from the caller, so pass only text you trust.
 :func:`verify` scans the

@@ -94,7 +94,7 @@ def chosen(*results: object, column: Column = COLUMN) -> tuple[FakeConnection, C
 
 
 def test_a_type_that_ranges_cannot_split_gets_hash_predicates() -> None:
-    column = replace(COLUMN, type_name="uuid", splittable=False)
+    column = replace(COLUMN, type_name="text", splittable=False)
     fake = FakeConnection()
     choice = choose(cast("psycopg.Connection[Any]", fake), column)
     assert (choice.strategy, choice.reason, choice.distribution) == (
@@ -103,7 +103,7 @@ def test_a_type_that_ranges_cannot_split_gets_hash_predicates() -> None:
         None,
     )
     assert choice.message == (
-        "ranges cannot split uuid, so hash predicates split it;"
+        "ranges cannot split text, so hash predicates split it;"
         " each partition reads the whole table"
     )
     # Nothing is read: the statistics would not help.

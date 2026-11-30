@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/Diafyx/skewsplit/compare/python-v0.2.1...python-v0.3.0) (2026-11-30)
+
+
+### Features
+
+* **spec:** split uuid columns into ranges (spec 1.2) ([#154](https://github.com/Diafyx/skewsplit/issues/154)) ([40d076e](https://github.com/Diafyx/skewsplit/commit/40d076e9c9acaf0be1ae826a3547e273340c2c31)), closes [#151](https://github.com/Diafyx/skewsplit/issues/151)
+
 ## [0.2.1](https://github.com/Diafyx/skewsplit/compare/python-v0.2.0...python-v0.2.1) (2026-11-26)
 
 

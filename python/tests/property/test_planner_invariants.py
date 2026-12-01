@@ -20,7 +20,18 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.conformance
 
-TYPES = ("int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz", "uuid")
+TYPES = (
+    "int2",
+    "int4",
+    "int8",
+    "numeric",
+    "date",
+    "timestamp",
+    "timestamptz",
+    "uuid",
+    "float4",
+    "float8",
+)
 INTEGER_TYPES = ("int2", "int4", "int8")
 # Names that need quoting, including a double quote and an SQL keyword.
 COLUMNS = ("c", "customer_id", 'a"b', "Order Id", "select")

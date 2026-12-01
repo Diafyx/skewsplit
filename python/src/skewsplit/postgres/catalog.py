@@ -35,10 +35,12 @@ _TYPES: Final = {
     1114: "timestamp",
     1184: "timestamptz",
     2950: "uuid",
+    700: "float4",
+    701: "float8",
 }
 _SUPPORTED: Final = (
-    "smallint, integer, bigint, numeric with a declared scale, date, timestamp,"
-    " timestamp with time zone and uuid"
+    "smallint, integer, bigint, real, double precision, numeric with a declared scale,"
+    " date, timestamp, timestamp with time zone and uuid"
 )
 # pg_stats has rows for these kinds of relation only.
 _TABLE_KINDS: Final = frozenset("rpmf")

@@ -18,7 +18,7 @@
     }
   },
   "expected": {
-    "spec_version": "1.2",
+    "spec_version": "1.3",
     "column": "id",
     "type": "uuid",
     "requested_partitions": 4,

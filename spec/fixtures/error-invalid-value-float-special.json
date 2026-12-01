@@ -1,0 +1,26 @@
+{
+  "description": "NaN has no ordinal, so it cannot be a bound of the planner's input.",
+  "input": {
+    "column": "price",
+    "type": "float8",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "-1000.5",
+        "NaN",
+        "0",
+        "2.5",
+        "1e+20"
+      ],
+      "rows": 4000
+    }
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

@@ -37,7 +37,7 @@
 //!         "histogram": {"bounds": ["1", "250", "500", "750", "1000"], "rows": 400}}"#,
 //! )?;
 //! assert_eq!(planner::plan(&data)?, plan);
-//! assert_eq!(skewsplit::SPEC_VERSION, "1.2");
+//! assert_eq!(skewsplit::SPEC_VERSION, "1.3");
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -61,4 +61,4 @@ pub use error::{ErrorCode, SpecError};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The version of the behaviour spec this crate follows.
-pub const SPEC_VERSION: &str = "1.2";
+pub const SPEC_VERSION: &str = "1.3";

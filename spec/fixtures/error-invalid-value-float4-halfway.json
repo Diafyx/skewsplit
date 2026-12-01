@@ -1,0 +1,25 @@
+{
+  "description": "7.24436e+08 reads back as the float4 724435968, but it is exactly halfway between it and the next float4, 724436032. PostgreSQL never prints a halfway text, so the text form of 724435968 is 7.2443597e+08, and 7.24436e+08 is invalid_value.",
+  "input": {
+    "column": "ratio",
+    "type": "float4",
+    "partitions": 3,
+    "null_rows": 30,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "0.1",
+        "1.5",
+        "2.5",
+        "7.24436e+08"
+      ],
+      "rows": 3000
+    }
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

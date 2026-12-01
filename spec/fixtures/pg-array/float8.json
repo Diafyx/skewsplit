@@ -1,0 +1,22 @@
+{
+  "description": "float8 elements are unquoted. They come back in output form: -0 is 0. Below 10^-4 (1e-05) and from 10^15 (1e+15) the text has an exponent, and between them plain digits. 7.120236347223045e-307 is 2^-1017, whose neighbour below is half as far as the one above: the 16 digits nearest to it, ...044, read back as another float, so the text is ...045. 6.910000000000001e+21 is not 6.91e+21, which reads back as it but is exactly halfway to the float below: PostgreSQL never prints a halfway text.",
+  "input": {
+    "text": "{-0,5e-324,7.120236347223045e-307,1e-05,0.0001,0.1,100000000000000,1e+15,6.910000000000001e+21,1.7976931348623157e+308}",
+    "type": "float8"
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "values": [
+      "0",
+      "5e-324",
+      "7.120236347223045e-307",
+      "1e-05",
+      "0.0001",
+      "0.1",
+      "100000000000000",
+      "1e+15",
+      "6.910000000000001e+21",
+      "1.7976931348623157e+308"
+    ]
+  }
+}

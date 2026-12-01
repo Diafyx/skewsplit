@@ -34,7 +34,7 @@ use skewsplit::plan::{Kind, Op, Plan, Predicate, WarningCode};
 use skewsplit::planner::plan;
 use skewsplit::sample::from_sample;
 
-const TYPES: [&str; 8] = [
+const TYPES: [&str; 10] = [
     "int2",
     "int4",
     "int8",
@@ -43,6 +43,8 @@ const TYPES: [&str; 8] = [
     "timestamp",
     "timestamptz",
     "uuid",
+    "float4",
+    "float8",
 ];
 /// Names that need quoting, including a double quote and an SQL keyword.
 const COLUMNS: [&str; 5] = ["c", "customer_id", "a\"b", "Order Id", "select"];
@@ -421,7 +423,7 @@ proptest! {
 const SPECIAL: [char; 11] = [
     '{', '}', ',', '"', '\\', ' ', '\t', '\n', '\r', '\x0b', '\x0c',
 ];
-const ARRAY_TYPES: [(&str, Option<i64>); 9] = [
+const ARRAY_TYPES: [(&str, Option<i64>); 11] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
@@ -431,6 +433,8 @@ const ARRAY_TYPES: [(&str, Option<i64>); 9] = [
     ("timestamp", None),
     ("timestamptz", None),
     ("uuid", None),
+    ("float4", None),
+    ("float8", None),
 ];
 const MAX_ITEMS: usize = 20;
 /// The characters that matter, so that random text often gets past the first

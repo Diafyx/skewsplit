@@ -1,14 +1,17 @@
 """Properties of the value codecs, checked against independent oracles.
 
 The oracles are the standard library's own date arithmetic, ``Decimal``,
-``int`` and ``uuid``. None of them shares code with the codecs.
+``Fraction``, ``float``, ``struct``, ``int`` and ``uuid``. None of them shares
+code with the codecs.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import struct
 import uuid
 from decimal import Decimal
+from fractions import Fraction
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -20,7 +23,18 @@ from skewsplit.core.errors import SpecError
 EPOCH = dt.datetime.combine(dt.date(1970, 1, 1), dt.time())
 MICROSECOND = dt.timedelta(microseconds=1)
 INT64 = (-(2**63), 2**63 - 1)
-FIXED_TYPES = ("int2", "int4", "int8", "date", "timestamp", "timestamptz", "uuid")
+FIXED_TYPES = (
+    "int2",
+    "int4",
+    "int8",
+    "date",
+    "timestamp",
+    "timestamptz",
+    "uuid",
+    "float4",
+    "float8",
+)
+FLOAT_FORMATS = {"float4": ">f", "float8": ">d"}
 SCALES = st.sampled_from([0, 1, 2, 6, 18, 19, 25, 1000])
 
 
@@ -137,6 +151,72 @@ def test_uuids_are_read_only_in_the_form_postgres_prints(text: str) -> None:
         canonical = None
     accepted = outcome(codec_for("uuid", None), text) != "invalid_value"
     assert accepted == (canonical == text)
+
+
+def float_ordinal(value: float, type_name: str) -> int:
+    """The sign and magnitude bits of a float, by struct."""
+    magnitude = int.from_bytes(struct.pack(FLOAT_FORMATS[type_name], abs(value)), "big")
+    return -magnitude if str(value).startswith("-") else magnitude
+
+
+def float_value(magnitude: int, type_name: str) -> float:
+    """The float of a magnitude, by struct."""
+    size = struct.calcsize(FLOAT_FORMATS[type_name])
+    return float(struct.unpack(FLOAT_FORMATS[type_name], magnitude.to_bytes(size, "big"))[0])
+
+
+def fits(text: str, magnitude: int, type_name: str) -> bool:
+    """Whether the text's exact value is nearer to this magnitude's float than to a neighbour.
+
+    A text exactly halfway to a neighbour reads back when the magnitude is
+    even, but does not fit: PostgreSQL never prints one. The neighbour above
+    the largest finite value is the infinity of the format.
+    """
+    value = abs(Fraction(text))
+    here = Fraction(float_value(magnitude, type_name))
+    below = Fraction(float_value(magnitude - 1, type_name))
+    above_magnitude = magnitude + 1
+    if float_value(above_magnitude, type_name) == float("inf"):
+        above = here + (here - below)
+    else:
+        above = Fraction(float_value(above_magnitude, type_name))
+    return (below + here) / 2 < value < (here + above) / 2
+
+
+@given(st.floats(width=32, allow_nan=False, allow_infinity=False))
+def test_float4_text_is_the_shortest_that_fits(value: float) -> None:
+    check_float_text(value, "float4")
+
+
+@given(st.floats(allow_nan=False, allow_infinity=False))
+def test_float8_text_is_the_shortest_that_fits(value: float) -> None:
+    check_float_text(value, "float8")
+
+
+def check_float_text(value: float, type_name: str) -> None:
+    codec = codec_for(type_name, None)
+    ordinal = float_ordinal(value, type_name)
+    magnitude = abs(ordinal)
+    text = codec.text(ordinal)
+    assert codec.parse(text) == ordinal
+    if magnitude == 0:
+        assert text == "0"
+        return
+    assert fits(text, magnitude, type_name)
+    # No text with one digit fewer fits: rounding the value to one digit
+    # fewer, up or down, gives the only two candidates.
+    digits = len(Decimal(text).normalize().as_tuple().digits)
+    if digits > 1:
+        exact = Decimal(float_value(magnitude, type_name))
+        quantum = Decimal(1).scaleb(exact.adjusted() - digits + 2)
+        for rounding in ("ROUND_FLOOR", "ROUND_CEILING"):
+            shorter = exact.quantize(quantum, rounding=rounding)
+            assert not fits(str(shorter), magnitude, type_name), (text, shorter)
+    if type_name == "float8":
+        # repr writes the shortest digits that read back, the closest of
+        # them; unless they are halfway to a neighbour, they are the same.
+        shortest = repr(float_value(magnitude, type_name))
+        assert not fits(shortest, magnitude, type_name) or abs(Decimal(text)) == Decimal(shortest)
 
 
 @given(st.dates())

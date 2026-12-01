@@ -53,6 +53,13 @@ def parse_error(type_name: str, text: str, scale: int | None = None) -> SpecErro
             (-(2**127), 2**127 - 1),
             ("00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"),
         ),
+        ("float4", None, (-2139095039, 2139095039), ("-3.4028235e+38", "3.4028235e+38")),
+        (
+            "float8",
+            None,
+            (-9218868437227405311, 9218868437227405311),
+            ("-1.7976931348623157e+308", "1.7976931348623157e+308"),
+        ),
     ],
 )
 def test_limits(
@@ -102,6 +109,41 @@ def test_limits(
             0x20EEBC999C0B4EF8BB6D6BB9BD380A11,
             None,
         ),
+        # A float's ordinal is its magnitude, the bits of its absolute value.
+        ("float8", None, "1", 0x3FF0000000000000, None),
+        ("float8", None, "-1", -0x3FF0000000000000, None),
+        ("float4", None, "0.1", 1036831949, None),
+        ("float4", None, "1e-45", 1, None),
+        ("float8", None, "5e-324", 1, None),
+        ("float8", None, "-5e-324", -1, None),
+        # -0 and 0 are equal in PostgreSQL, so both are ordinal 0, written 0.
+        ("float8", None, "-0", 0, "0"),
+        ("float4", None, "0", 0, None),
+        # Ties go to the even last digit: 33539.0625 is 33539.062, not .063.
+        ("float4", None, "33539.062", 1191379728, None),
+        # The layouts: an exponent below 10^-4 and from 10^6 (float4) or 10^15.
+        ("float4", None, "0.0001", 953267991, None),
+        ("float4", None, "1e-05", 925353388, None),
+        ("float4", None, "100000", 1203982336, None),
+        ("float4", None, "1e+06", 1232348160, None),
+        ("float4", None, "1.6777218e+07", 1266679809, None),
+        ("float8", None, "100000000000000", 4816244402031689728, None),
+        ("float8", None, "1e+15", 4831355200913801216, None),
+        ("float8", None, "123.456", 4638387860618067575, None),
+        ("float8", None, "-0.0012", -4563176846121054817, None),
+        ("float8", None, "1.5e-07", 4504762867522569078, None),
+        ("float8", None, "2.2250738585072014e-308", 0x0010000000000000, None),
+        # Powers of two, whose neighbour below is half as far as the one above:
+        # rounding to 16 or 8 digits gives ...044 and ...774, which read back
+        # as other floats, so the farther ...045 and ...775 win.
+        ("float8", None, "7.120236347223045e-307", 27021597764222976, None),
+        ("float4", None, "1.2621775e-29", 260046848, None),
+        # A text exactly halfway to a neighbour reads back but never fits:
+        # 7.24436e+08, 5.495409e+07, 6.91e+21 and 3.3e+22 are halfway.
+        ("float4", None, "7.2443597e+08", 1311553552, None),
+        ("float4", None, "-5.4954088e+07", -1280418330, None),
+        ("float8", None, "6.910000000000001e+21", 4933527881869689812, None),
+        ("float8", None, "3.2999999999999998e+22", 4943813004708415178, None),
     ],
 )
 def test_parse_and_text(
@@ -128,6 +170,8 @@ def test_parse_and_text(
             "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
             "'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'::uuid",
         ),
+        ("float4", None, "0.1", "'0.1'::float4"),
+        ("float8", None, "-1.5e-07", "'-1.5e-07'::float8"),
     ],
 )
 def test_literal(type_name: str, scale: int | None, text: str, literal: str) -> None:
@@ -218,6 +262,53 @@ def test_literal(type_name: str, scale: int | None, text: str, literal: str) -> 
                 "a0eebc9909c0b-4ef8-bb6d-6bb9bd380a11",
             )
         ),
+        *(
+            ("float8", None, text)
+            for text in (
+                "",
+                "-1.0",
+                "0.10",
+                "1.",
+                ".5",
+                "+1",
+                "01",
+                "--1",
+                "-0.0",
+                "1e2",
+                "1e+2",
+                "1E+20",
+                "1e+0020",
+                "1e20",
+                "1000000000000000",
+                "0.00001",
+                "1.5e-7",
+                " 1",
+                "1 ",
+                "inf",
+                FULLWIDTH_ONE,
+                "1" * 40,
+                "1e-400",
+                "0.30000000000000001",
+                "6.91e+21",
+                "3.3e+22",
+            )
+        ),
+        *(
+            ("float4", None, text)
+            for text in (
+                "1000000",
+                "33539.063",
+                "0.1000000015",
+                "1.4e-45",
+                "16777217.000000001",
+                "7.24436e+08",
+                "-5.495409e+07",
+                # Just below the halfway point to 2^128, so the largest float4
+                # (3.4028235e+38) and not infinity; a float8 rounds it up to
+                # that point, so it must not be read through one.
+                "3.4028235677973366e+38",
+            )
+        ),
     ],
 )
 def test_text_outside_the_form_is_invalid_value(
@@ -239,6 +330,9 @@ def test_text_outside_the_form_is_invalid_value(
         ("int4", None, "-0", "without a minus sign"),
         ("numeric", 2, "-0.00", "without a minus sign"),
         ("numeric", 2, "-0", "without a minus sign"),
+        ("float8", None, "NaN", "special values"),
+        ("float4", None, "-Infinity", "special values"),
+        ("float8", None, "-0.0", "shortest digits"),
     ],
 )
 def test_invalid_values_explain_why(
@@ -264,6 +358,11 @@ def test_invalid_values_explain_why(
         ("numeric", 2, "-92233720368547758.09"),
         ("numeric", 0, "9" * 5000),
         ("numeric", 1000, "1"),
+        ("float4", None, "1e+39"),
+        ("float4", None, "-3.4028236e+38"),
+        ("float4", None, "3.4028235677973367e+38"),
+        ("float8", None, "1e+309"),
+        ("float8", None, "-1.7976931348623159e+308"),
     ],
 )
 def test_values_beyond_the_type_are_out_of_range(
@@ -276,6 +375,14 @@ def test_the_uuid_message_names_its_form() -> None:
     assert parse_error("uuid", "x").message == (
         "'x' is not a valid uuid value: expected 32 lowercase hexadecimal digits in groups"
         " of 8, 4, 4, 4 and 12, such as a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+    )
+
+
+def test_the_float_message_names_its_form() -> None:
+    assert parse_error("float4", "1000000").message == (
+        "'1000000' is not a valid float4 value: expected a number with the shortest digits"
+        " closer to the value than to any other float, as PostgreSQL prints it, such as 0.1,"
+        " -2.5 or 1e+20"
     )
 
 

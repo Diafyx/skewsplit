@@ -1,0 +1,25 @@
+{
+  "description": "1e+39 has the shape of a float but is beyond the largest float4, 3.4028235e+38: it reads as infinity.",
+  "input": {
+    "column": "ratio",
+    "type": "float4",
+    "partitions": 3,
+    "null_rows": 30,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "0.1",
+        "1.5",
+        "2.5",
+        "1e+39"
+      ],
+      "rows": 3000
+    }
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "error": {
+      "code": "value_out_of_range"
+    }
+  }
+}

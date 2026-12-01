@@ -52,7 +52,18 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).parents[3]
 DIFFERENCE = ROOT / "reports" / "differential" / "difference.json"
-TYPES = ("int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz", "uuid")
+TYPES = (
+    "int2",
+    "int4",
+    "int8",
+    "numeric",
+    "date",
+    "timestamp",
+    "timestamptz",
+    "uuid",
+    "float4",
+    "float8",
+)
 # Names that need quoting, and the first and last character of the ranges
 # that Python's repr escapes.
 COLUMNS = ("c", "customer_id", 'a"b', "Order Id", "select", "a\\b", "\x7f\x9f", "\u202e")
@@ -210,6 +221,22 @@ odd_values = (
             "a0eebc999c0b4ef8bb6d6bb9bd380a11",
         ]
     )
+    # Forms PostgreSQL reads as a float but never prints, and texts at the
+    # edges of float4: a tie of two shortest texts, and just below and at
+    # the halfway point to 2^128.
+    | st.sampled_from(
+        [
+            "1E+20",
+            "1e20",
+            "-0.0",
+            "0.10",
+            "Infinity",
+            "1000000",
+            "33539.063",
+            "3.4028235677973366e+38",
+            "3.4028235677973367e+38",
+        ]
+    )
     | text
 )
 
@@ -285,7 +312,7 @@ def _duplicate_value(draw: st.DrawFn, data: dict[str, Any]) -> None:
 
 
 def _odd_type(draw: st.DrawFn, data: dict[str, Any]) -> None:
-    data["type"] = draw(st.sampled_from([*TYPES, "text", "INT4", "float8"]) | text)
+    data["type"] = draw(st.sampled_from([*TYPES, "text", "INT4", "real"]) | text)
 
 
 def _unknown_field(draw: st.DrawFn, data: dict[str, Any]) -> None:

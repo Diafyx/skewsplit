@@ -1,0 +1,75 @@
+{
+  "description": "float8. NaN, Infinity and -Infinity have no ordinal: their 2 + 1 + 1 = 4 sampled rows scale to unestimated_rows = (2 x 4 x 100 + 10) / 20 = 40. -0 (3 rows) reads as 0 and is common with (2 x 3 x 100 + 10) / 20 = 30 rows. h = 3 (-2.5, 1.5e-07 and 100000000000000, sorted by ordinal), m = 2. H = 100 - 0 - 30 - 40 = 30.",
+  "input": {
+    "column": "reading",
+    "type": "float8",
+    "partitions": 4,
+    "rows_estimate": 100,
+    "sample_null_rows": 0,
+    "sample_values": [
+      {
+        "value": "NaN",
+        "rows": 2
+      },
+      {
+        "value": "-0",
+        "rows": 3
+      },
+      {
+        "value": "Infinity",
+        "rows": 1
+      },
+      {
+        "value": "1.5e-07",
+        "rows": 1
+      },
+      {
+        "value": "-Infinity",
+        "rows": 1
+      },
+      {
+        "value": "-2.5",
+        "rows": 1
+      },
+      {
+        "value": "100000000000000",
+        "rows": 1
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.3",
+    "input": {
+      "column": "reading",
+      "type": "float8",
+      "partitions": 4,
+      "null_rows": 0,
+      "mcv": [
+        {
+          "value": "0",
+          "rows": 30
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "-2.5",
+          "1.5e-07",
+          "100000000000000"
+        ],
+        "rows": 30
+      },
+      "source": {
+        "statistics": "sample",
+        "rows_estimate": 100,
+        "sample_rows": 10,
+        "unestimated_rows": 40,
+        "warnings": [
+          {
+            "code": "special_values_left_out",
+            "rows": 40
+          }
+        ]
+      }
+    }
+  }
+}

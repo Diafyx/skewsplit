@@ -44,6 +44,7 @@ def relid(conn: psycopg.Connection[Any], table: str) -> int:
         ("c_timestamp_ms", "timestamp", None),
         ("c_timestamptz", "timestamptz", None),
         ("c_uuid", "uuid", None),
+        ("c_float", "float8", None),
         ("Mixed Case", "int4", None),
     ],
 )
@@ -71,7 +72,6 @@ def test_every_supported_type(
     [
         ("c_numeric_unconstrained", "numeric"),
         ("c_text", "text"),
-        ("c_float", "double precision"),
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),
         ("c_array", "integer[]"),
@@ -93,7 +93,6 @@ def test_unsupported_types(
     [
         ("c_numeric_unconstrained", "numeric"),
         ("c_text", "text"),
-        ("c_float", "double precision"),
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),
         ("c_array", "integer[]"),

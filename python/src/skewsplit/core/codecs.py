@@ -17,7 +17,10 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import struct
 from abc import ABC, abstractmethod
+from decimal import Decimal
+from fractions import Fraction
 from typing import Final
 
 from skewsplit.core.errors import SpecError
@@ -54,6 +57,19 @@ _UUID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 _UUID_OFFSET: Final = 2**127
 # Where the hyphens go: after 8, 12, 16 and 20 of the 32 hexadecimal digits.
 _UUID_GROUPS: Final = ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32))
+# A float as PostgreSQL prints it: digits, maybe a fraction, maybe an exponent.
+# The text must also be the value's shortest, which the codec checks by printing
+# the value again.
+_FLOAT: Final = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e[+-][0-9]{2,3})?")
+# PostgreSQL's longest float text has 24 characters, such as
+# -2.2250738585072014e-308; anything much longer is not in the form.
+_FLOAT_CHARS: Final = 32
+# A float4's text has at most 9 significant digits and a float8's at most 17.
+_FLOAT4_DIGITS: Final = 9
+_FLOAT8_DIGITS: Final = 17
+_DOUBLE_EXPONENT_BITS: Final = 11
+# PostgreSQL writes a float with an exponent when its first digit is below 10^-4.
+_FLOAT_LOWEST_FIXED: Final = 4
 
 
 class Codec(ABC):
@@ -115,7 +131,7 @@ class Codec(ABC):
             reason = "special values such as infinity and NaN have no ordinal and cannot be planned"
         elif lowered.endswith(" bc"):
             reason = "values before year 1 (BC) are not supported"
-        elif _NEGATIVE_ZERO.fullmatch(text):
+        elif _NEGATIVE_ZERO.fullmatch(text) and not isinstance(self, FloatCodec):
             reason = "zero is written without a minus sign"
         else:
             reason = f"expected {self._form}"
@@ -259,6 +275,175 @@ class UuidCodec(Codec):
         return f"'{self.text(ordinal)}'::uuid"
 
 
+class FloatCodec(Codec):
+    """``float4`` and ``float8``: the ordinal is a finite value's sign and magnitude bits.
+
+    The bits of a non-negative IEEE 754 value, read as an unsigned integer,
+    increase with the value: its magnitude. The ordinal is the magnitude of a
+    positive value and minus the magnitude of a negative one, so ``-0`` and
+    ``0`` both have ordinal 0, as PostgreSQL treats them as equal. ``NaN`` and
+    the infinities have no ordinal (spec section 2).
+    """
+
+    def __init__(self, type_name: str, exponent_bits: int, fraction_bits: int, fixed: int) -> None:
+        """Create the codec for a binary float with these field widths.
+
+        ``fixed`` is where PostgreSQL's text switches to an exponent: a value
+        whose first digit is at 10^``fixed`` or above, or below 10^-4.
+        """
+        self._fraction_bits = fraction_bits
+        self._bias = (1 << (exponent_bits - 1)) - 1
+        # The magnitude of infinity, one above the largest finite value's.
+        self._infinity = ((1 << exponent_bits) - 1) << fraction_bits
+        self._fixed = fixed
+        self._double = exponent_bits == _DOUBLE_EXPONENT_BITS
+        self._digits = _FLOAT8_DIGITS if self._double else _FLOAT4_DIGITS
+        form = (
+            "a number with the shortest digits closer to the value than to any other float, as"
+            " PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+        )
+        largest = self._infinity - 1
+        super().__init__(type_name, -largest, largest, form)
+
+    def _parse(self, text: str) -> int | None:
+        if text == "-0":
+            return 0
+        if len(text) > _FLOAT_CHARS or not _FLOAT.fullmatch(text):
+            return None
+        negative = text.startswith("-")
+        magnitude = self._nearest(Fraction(text.lstrip("-")))
+        if magnitude > self.max_ordinal:
+            magnitude = self.max_ordinal + 1
+            return -magnitude if negative else magnitude
+        ordinal = -magnitude if negative else magnitude
+        return ordinal if self._format(ordinal) == text else None
+
+    def _format(self, ordinal: int) -> str:
+        if ordinal == 0:
+            return "0"
+        digits, exponent = self._shortest(abs(ordinal))
+        text = _float_layout(digits, exponent, self._fixed)
+        return "-" + text if ordinal < 0 else text
+
+    def literal(self, ordinal: int) -> str:
+        """Return the value quoted, with a cast: ``'0.1'::float4``.
+
+        A bare ``0.1`` is a ``numeric``, which PostgreSQL compares with a
+        ``float4`` column as ``float8``, where ``0.1`` is a different value.
+        """
+        return f"'{self.text(ordinal)}'::{self.type_name}"
+
+    def _value(self, magnitude: int) -> Fraction:
+        """Return the exact value of a magnitude; that of infinity is the overflow step."""
+        exponent, fraction = divmod(magnitude, 1 << self._fraction_bits)
+        if exponent:
+            fraction += 1 << self._fraction_bits
+        else:
+            exponent = 1
+        power = exponent - self._bias - self._fraction_bits
+        if power >= 0:
+            return Fraction(fraction << power)
+        return Fraction(fraction, 1 << -power)
+
+    def _rounds_to(self, magnitude: int, value: Fraction) -> bool:
+        """Whether a non-negative value rounds to the float of this magnitude.
+
+        Rounding goes to the nearest float, and a value halfway between two
+        goes to the one with an even magnitude (round half to even).
+        """
+        here = self._value(magnitude)
+        even = magnitude % 2 == 0
+        if magnitude > 0:
+            low = (self._value(magnitude - 1) + here) / 2
+            if value < low or (value == low and not even):
+                return False
+        if magnitude == self._infinity:
+            return True
+        high = (here + self._value(magnitude + 1)) / 2
+        return value < high or (value == high and even)
+
+    def _inside(self, magnitude: int, value: Fraction) -> bool:
+        """Whether a value is closer to this positive magnitude's float than to either neighbour.
+
+        A value exactly halfway between two floats reads back as the one with
+        an even magnitude, but PostgreSQL never prints one: its output must
+        not rely on the reader rounding a tie to even.
+        """
+        here = self._value(magnitude)
+        low = (self._value(magnitude - 1) + here) / 2
+        high = (here + self._value(magnitude + 1)) / 2
+        return low < value < high
+
+    def _nearest(self, value: Fraction) -> int:
+        """Return the magnitude a non-negative value rounds to, or that of infinity."""
+        try:
+            estimate = float(value)
+            packed = struct.pack(">d" if self._double else ">f", estimate)
+        except OverflowError:
+            magnitude = self._infinity
+        else:
+            magnitude = int.from_bytes(packed, "big")
+        # Reading a float4 through a float8 rounds twice, which can be one off.
+        while not self._rounds_to(magnitude, value):
+            magnitude += 1 if value > self._value(magnitude) else -1
+        return magnitude
+
+    def _shortest(self, magnitude: int) -> tuple[str, int]:
+        """Return the shortest digits closer to this magnitude's value than to any other float.
+
+        Returns the digits, with no zero at either end, and the decimal
+        exponent of the first one. Of two candidates of that length, the one
+        closer to the value wins, and of two as close, the one whose last
+        digit is even, as PostgreSQL chooses: 33539.0625 is 33539.062. A text
+        halfway between two floats is never a candidate: the float4
+        724435968 is 7.2443597e+08, not 7.24436e+08.
+        """
+        if self._double:
+            # repr gives the shortest digits that read back, the closest of
+            # them, and of two as close the one with an even last digit. They
+            # are the answer unless they are halfway to a neighbour.
+            text = repr(self._as_double(magnitude))
+            if self._inside(magnitude, Fraction(text)):
+                _, digit_tuple, exponent = Decimal(text).as_tuple()
+                digits = "".join(map(str, digit_tuple)).rstrip("0")
+                return digits, int(exponent) + len(digit_tuple) - 1
+        value = self._value(magnitude)
+        first = _decimal_exponent(value)
+        for precision in range(1, self._digits + 1):
+            step = Fraction(10) ** (first - precision + 1)
+            below = value // step
+            fits = [count for count in (below, below + 1) if self._inside(magnitude, count * step)]
+            if fits:
+                count = min(fits, key=lambda count: (abs(count * step - value), count % 2))
+                digits = str(count)
+                return digits.rstrip("0"), first - precision + len(digits)
+        raise AssertionError(magnitude)  # pragma: no cover -- 9 or 17 digits always fit
+
+    def _as_double(self, magnitude: int) -> float:
+        """Return the float8 of a magnitude."""
+        return float(struct.unpack(">d", magnitude.to_bytes(8, "big"))[0])
+
+
+def _decimal_exponent(value: Fraction) -> int:
+    """Return the exponent of the first digit of a positive value: 10^e <= value < 10^(e+1)."""
+    # A numerator of a digits and a denominator of b digits give a value from
+    # above 10^(a-b-1) to below 10^(a-b+1), so the exponent is a-b or a-b-1.
+    exponent = len(str(value.numerator)) - len(str(value.denominator))
+    return exponent - 1 if Fraction(10) ** exponent > value else exponent
+
+
+def _float_layout(digits: str, exponent: int, fixed: int) -> str:
+    """Lay out digits as PostgreSQL prints a float: ``0.001``, ``1500``, ``1.5e+20``."""
+    if -_FLOAT_LOWEST_FIXED <= exponent < fixed:
+        if exponent < 0:
+            return "0." + "0" * (-exponent - 1) + digits
+        if exponent + 1 >= len(digits):
+            return digits + "0" * (exponent + 1 - len(digits))
+        return digits[: exponent + 1] + "." + digits[exponent + 1 :]
+    mantissa = digits[0] + ("." + digits[1:] if len(digits) > 1 else "")
+    return f"{mantissa}e{'-' if exponent < 0 else '+'}{abs(exponent):02d}"
+
+
 def _shown(text: str) -> str:
     """Quote a value for a message, shortened if it is long."""
     return repr(text) if len(text) <= _SHOWN_CHARS else f"{text[:_SHOWN_CHARS]!r}..."
@@ -285,6 +470,8 @@ _FIXED: Final[dict[str, Codec]] = {
     "timestamp": TimestampCodec("timestamp", ""),
     "timestamptz": TimestampCodec("timestamptz", "+00"),
     "uuid": UuidCodec(),
+    "float4": FloatCodec("float4", 8, 23, 6),
+    "float8": FloatCodec("float8", 11, 52, 15),
 }
 TYPE_NAMES: Final = (*_FIXED, "numeric")
 

@@ -1,7 +1,7 @@
 {
-  "description": "float4 elements. float4 switches to an exponent from 10^6, so 100000 is plain and 1e+06 is not; 33539.062 is the even one of two shortest texts as close. 1.2621775e-29 is 2^-96: the 8 digits nearest to it, ...774, read back as another float.",
+  "description": "float4 elements. float4 switches to an exponent from 10^6, so 100000 is plain and 1e+06 is not; 33539.062 is the even one of two shortest texts as close. 1.2621775e-29 is 2^-96: the 8 digits nearest to it, ...774, read back as another float. 5.4954088e+07 and 7.2443597e+08 are not 5.495409e+07 and 7.24436e+08, which read back as them but are exactly halfway to the next float4.",
   "input": {
-    "text": "{1e-45,1.2621775e-29,1e-05,0.0001,33539.062,100000,1e+06,3.4028235e+38}",
+    "text": "{1e-45,1.2621775e-29,1e-05,0.0001,33539.062,100000,1e+06,5.4954088e+07,7.2443597e+08,3.4028235e+38}",
     "type": "float4"
   },
   "expected": {
@@ -14,6 +14,8 @@
       "33539.062",
       "100000",
       "1e+06",
+      "5.4954088e+07",
+      "7.2443597e+08",
       "3.4028235e+38"
     ]
   }

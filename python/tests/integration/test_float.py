@@ -26,8 +26,11 @@ SPECIAL_ROWS = 900
 PARTITIONS = 8
 STRATEGIES: tuple[Strategy, ...] = ("statistics", "sample", "exact", "auto")
 COLUMNS = {"r": "float4", "d": "float8"}
-# Texts at the edges of PostgreSQL's layout and a tie of two shortest texts
-# (33539.0625 and 2097152.25 as a float4), then the limits of each type.
+# Texts at the edges of PostgreSQL's layout, a tie of two shortest texts
+# (33539.0625 and 2097152.25 as a float4), values whose nearest short text is
+# exactly halfway to a neighbour, which PostgreSQL never prints (724435968
+# and 54954088 as a float4, 6.91e21 and 3.3e22 as a float8), then the limits
+# of each type.
 EDGES = (
     "0.0001",
     "0.00001",
@@ -41,6 +44,10 @@ EDGES = (
     "123456789012345.6",
     "33539.0625",
     "2097152.25",
+    "724435968",
+    "54954088",
+    "6.91e21",
+    "3.3e22",
     "0.1",
     "-2.5",
 )

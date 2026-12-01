@@ -165,57 +165,58 @@ def float_value(magnitude: int, type_name: str) -> float:
     return float(struct.unpack(FLOAT_FORMATS[type_name], magnitude.to_bytes(size, "big"))[0])
 
 
-def reads_back(text: str, magnitude: int, type_name: str) -> bool:
-    """Whether the exact value of the text rounds to the float of this magnitude.
+def fits(text: str, magnitude: int, type_name: str) -> bool:
+    """Whether the text's exact value is nearer to this magnitude's float than to a neighbour.
 
-    It does when it is nearer to it than to either neighbour, or as near as a
-    neighbour and the magnitude is even. The neighbour above the largest
-    finite value is the infinity of the format.
+    A text exactly halfway to a neighbour reads back when the magnitude is
+    even, but does not fit: PostgreSQL never prints one. The neighbour above
+    the largest finite value is the infinity of the format.
     """
     value = abs(Fraction(text))
     here = Fraction(float_value(magnitude, type_name))
-    below = Fraction(float_value(magnitude - 1, type_name)) if magnitude else -here
+    below = Fraction(float_value(magnitude - 1, type_name))
     above_magnitude = magnitude + 1
     if float_value(above_magnitude, type_name) == float("inf"):
-        above = here + (here - Fraction(float_value(magnitude - 1, type_name)))
+        above = here + (here - below)
     else:
         above = Fraction(float_value(above_magnitude, type_name))
-    low, high = (below + here) / 2, (here + above) / 2
-    even = magnitude % 2 == 0
-    return (low < value < high) or (even and value in (low, high))
-
-
-@given(st.floats(allow_nan=False, allow_infinity=False))
-def test_float8_matches_float(value: float) -> None:
-    codec = codec_for("float8", None)
-    ordinal = float_ordinal(value, "float8")
-    text = codec.text(ordinal)
-    assert float(text) == value
-    # repr also writes the shortest digits that read back, the closest of them.
-    assert Decimal(text) == Decimal(repr(abs(value) if value == 0 else value))
-    assert codec.parse(text) == ordinal
+    return (below + here) / 2 < value < (here + above) / 2
 
 
 @given(st.floats(width=32, allow_nan=False, allow_infinity=False))
-def test_float4_text_is_the_shortest_that_reads_back(value: float) -> None:
-    codec = codec_for("float4", None)
-    ordinal = float_ordinal(value, "float4")
+def test_float4_text_is_the_shortest_that_fits(value: float) -> None:
+    check_float_text(value, "float4")
+
+
+@given(st.floats(allow_nan=False, allow_infinity=False))
+def test_float8_text_is_the_shortest_that_fits(value: float) -> None:
+    check_float_text(value, "float8")
+
+
+def check_float_text(value: float, type_name: str) -> None:
+    codec = codec_for(type_name, None)
+    ordinal = float_ordinal(value, type_name)
     magnitude = abs(ordinal)
     text = codec.text(ordinal)
     assert codec.parse(text) == ordinal
     if magnitude == 0:
         assert text == "0"
         return
-    assert reads_back(text, magnitude, "float4")
-    # No text with one digit fewer reads back: rounding the value to one digit
+    assert fits(text, magnitude, type_name)
+    # No text with one digit fewer fits: rounding the value to one digit
     # fewer, up or down, gives the only two candidates.
     digits = len(Decimal(text).normalize().as_tuple().digits)
     if digits > 1:
-        exact = Decimal(float_value(magnitude, "float4"))
+        exact = Decimal(float_value(magnitude, type_name))
         quantum = Decimal(1).scaleb(exact.adjusted() - digits + 2)
         for rounding in ("ROUND_FLOOR", "ROUND_CEILING"):
             shorter = exact.quantize(quantum, rounding=rounding)
-            assert not reads_back(str(shorter), magnitude, "float4"), (text, shorter)
+            assert not fits(str(shorter), magnitude, type_name), (text, shorter)
+    if type_name == "float8":
+        # repr writes the shortest digits that read back, the closest of
+        # them; unless they are halfway to a neighbour, they are the same.
+        shortest = repr(float_value(magnitude, type_name))
+        assert not fits(shortest, magnitude, type_name) or abs(Decimal(text)) == Decimal(shortest)
 
 
 @given(st.dates())

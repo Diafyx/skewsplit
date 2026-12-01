@@ -317,8 +317,8 @@ impl Codec {
             Kind::Uuid => "32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12, \
                  such as a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
                 .to_owned(),
-            Kind::Float(_) => "a number with the shortest digits that read back as the value, \
-                 as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+            Kind::Float(_) => "a number with the shortest digits closer to the value than to \
+                 any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
                 .to_owned(),
         }
     }
@@ -573,9 +573,8 @@ fn uuid_text(ordinal: i128) -> String {
 }
 
 /// A float as PostgreSQL prints it, read as the nearest float. The text must
-/// be the shortest that reads back as the value, laid out as PostgreSQL
-/// does, which printing the value again checks. A value too large for the
-/// type gives an ordinal just outside the range.
+/// be the value's text form, which printing the value again checks. A value
+/// too large for the type gives an ordinal just outside the range.
 fn float_ordinal(text: &str, double: bool, largest: i128) -> Option<i128> {
     if text == "-0" {
         return Some(0);
@@ -616,25 +615,17 @@ fn is_float_text(text: &str) -> bool {
         })
 }
 
-/// The text form of a float ordinal: the shortest digits that read back as
-/// the value, laid out as PostgreSQL prints a float.
+/// The text form of a float ordinal: the shortest digits closer to the value
+/// than to any other float, laid out as PostgreSQL prints a float.
 fn float_text(ordinal: i128, double: bool) -> String {
     if ordinal == 0 {
         return "0".to_owned();
     }
-    let magnitude = ordinal.unsigned_abs();
     // The ordinal is in the range, so the magnitude fits in the float's bits.
-    let shortest = if double {
-        shortest_digits(f64::from_bits(u64::try_from(magnitude).unwrap_or(u64::MAX)))
-    } else {
-        shortest_digits(f32::from_bits(u32::try_from(magnitude).unwrap_or(u32::MAX)))
-    };
-    let (mantissa, exponent) = shortest.split_once('e').unwrap_or((&shortest, "0"));
-    let digits = mantissa.replace('.', "");
-    let digits = digits.trim_end_matches('0');
-    let exponent: i32 = exponent.parse().unwrap_or_default();
+    let magnitude = u64::try_from(ordinal.unsigned_abs()).unwrap_or(u64::MAX);
+    let (digits, exponent) = shortest_digits(magnitude, double);
     let fixed = if double { FLOAT8_FIXED } else { FLOAT4_FIXED };
-    let text = float_layout(digits, exponent, fixed);
+    let text = float_layout(&digits, exponent, fixed);
     if ordinal < 0 {
         format!("-{text}")
     } else {
@@ -642,25 +633,109 @@ fn float_text(ordinal: i128, double: bool) -> String {
     }
 }
 
-/// The shortest digits that read back as the value, in the form `1.5e-7`.
-/// Of two candidates as close to the value, PostgreSQL takes the one whose
-/// last digit is even: 33539.0625 is 33539.062. `{:e}` writes the shortest
-/// digits but takes the larger of two as close, so the same number of digits
-/// rounded with `{:.*e}`, which rounds a tie to even, wins when it also
-/// reads back as the value.
-fn shortest_digits<T>(value: T) -> String
-where
-    T: std::fmt::LowerExp + std::str::FromStr + PartialEq + Copy,
-{
-    let shortest = format!("{value:e}");
-    let (mantissa, _) = shortest.split_once('e').unwrap_or((&shortest, ""));
-    let precision = mantissa.len().saturating_sub(2);
-    let rounded = format!("{value:.precision$e}");
-    if rounded.parse::<T>().is_ok_and(|back| back == value) {
-        rounded
+/// The shortest digits closer to a positive magnitude's value than to either
+/// neighbouring float, with no zero at either end, and the exponent of the
+/// first digit.
+///
+/// Of two candidates of that length, the closer one wins, and of two as
+/// close, the one whose last digit is even: 33539.0625 is 33539.062. A text
+/// exactly halfway between two floats reads back as the one with an even
+/// magnitude, but PostgreSQL never prints one, so the float4 724435968 is
+/// 7.2443597e+08, not 7.24436e+08.
+///
+/// For each length, `{:.*e}` rounds the value to that many digits, a tie to
+/// even. If that text is not inside the value's interval, the only other
+/// candidate of that length is the one on the other side of the value.
+fn shortest_digits(magnitude: u64, double: bool) -> (String, i32) {
+    let (fraction_bits, most_digits) = if double { (52, 17) } else { (23, 9) };
+    // An `f32` converts to an `f64` exactly, and rounding prints the same.
+    let value = if double {
+        f64::from_bits(magnitude)
     } else {
-        shortest
-    }
+        f64::from(f32::from_bits(u32::try_from(magnitude).unwrap_or(u32::MAX)))
+    };
+    let (low, high) = halfway_points(magnitude, fraction_bits);
+    (0..most_digits)
+        .find_map(|precision: i32| {
+            let rounded = format!("{value:.*e}", precision.unsigned_abs() as usize);
+            let (mantissa, exponent) = rounded.split_once('e')?;
+            let count: u64 = mantissa.replace('.', "").parse().ok()?;
+            // The candidate is `count` * 10^`power`.
+            let power = exponent.parse::<i32>().ok()? - precision;
+            [count, count - 1, count + 1].into_iter().find_map(|count| {
+                let back = format!("{count}e{power}");
+                let reads_back = if double {
+                    back.parse::<f64>()
+                        .is_ok_and(|back| back.to_bits() == magnitude)
+                } else {
+                    back.parse::<f32>()
+                        .is_ok_and(|back| u64::from(back.to_bits()) == magnitude)
+                };
+                // Only a candidate that reads back, never 0, can be halfway.
+                let fits = reads_back
+                    && ![low, high]
+                        .iter()
+                        .any(|&(odd, two)| equals_binary(count, power, odd, two));
+                fits.then(|| {
+                    let digits = count.to_string();
+                    let length = i32::try_from(digits.len()).unwrap_or(i32::MAX);
+                    (digits.trim_end_matches('0').to_owned(), power + length - 1)
+                })
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// The points halfway from a positive magnitude's value to the float below
+/// and the float above, each as an odd number and a power of two:
+/// `odd` * 2^`two`.
+fn halfway_points(magnitude: u64, fraction_bits: u32) -> ((u64, i32), (u64, i32)) {
+    let bias = if fraction_bits == 52 { 1023 } else { 127 };
+    let biased = i32::try_from(magnitude >> fraction_bits).unwrap_or(i32::MAX);
+    let fraction = magnitude & ((1 << fraction_bits) - 1);
+    // The value is `significand` * 2^`two`; a subnormal has exponent field 0
+    // and no leading 1, with the same power as exponent field 1.
+    let (significand, two) = if biased == 0 {
+        (fraction, 1 - bias - fraction_bits.cast_signed())
+    } else {
+        (
+            fraction | 1 << fraction_bits,
+            biased - bias - fraction_bits.cast_signed(),
+        )
+    };
+    let high = (2 * significand + 1, two - 1);
+    // The first value of a binade is half as far from the float below.
+    let low = if fraction == 0 && biased > 1 {
+        (4 * significand - 1, two - 2)
+    } else {
+        (2 * significand - 1, two - 1)
+    };
+    (low, high)
+}
+
+/// Whether `count` * 10^`ten` is exactly `odd` * 2^`two`, for a positive
+/// `count` and an odd `odd`.
+///
+/// `count` * 10^`ten` is `rest` * 5^`ten` * 2^(`ten` + `twos`), where `rest`
+/// is `count` without its factors of two. The powers of two must match, and
+/// the odd parts too. Neither odd part fits in 64 bits for a large `ten`,
+/// so a product that overflows 128 bits cannot be equal.
+fn equals_binary(count: u64, ten: i32, odd: u64, two: i32) -> bool {
+    let twos = count.trailing_zeros();
+    let rest = u128::from(count >> twos);
+    let fives = 5_u128.checked_pow(ten.unsigned_abs());
+    let (left, right) = if ten >= 0 {
+        (
+            fives.and_then(|fives| rest.checked_mul(fives)),
+            Some(u128::from(odd)),
+        )
+    } else {
+        (
+            Some(rest),
+            fives.and_then(|fives| u128::from(odd).checked_mul(fives)),
+        )
+    };
+    ten + twos.cast_signed() == two && left.is_some() && left == right
 }
 
 /// Lay out digits, the first at 10^`exponent`, as PostgreSQL prints a float:

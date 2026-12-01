@@ -547,7 +547,7 @@ fn float_limits() {
 // PostgreSQL prints it.
 #[test]
 fn float_parse_and_text() {
-    let cases: [(&str, &str, i128, Option<&str>); 24] = [
+    let cases: [(&str, &str, i128, Option<&str>); 28] = [
         ("float8", "1", 0x3ff0_0000_0000_0000, None),
         ("float8", "-1", -0x3ff0_0000_0000_0000, None),
         ("float4", "0.1", 1_036_831_949, None),
@@ -588,6 +588,22 @@ fn float_parse_and_text() {
             None,
         ),
         ("float4", "1.2621775e-29", 260_046_848, None),
+        // A text exactly halfway to a neighbour reads back but never fits:
+        // 7.24436e+08, 5.495409e+07, 6.91e+21 and 3.3e+22 are halfway.
+        ("float4", "7.2443597e+08", 1_311_553_552, None),
+        ("float4", "-5.4954088e+07", -1_280_418_330, None),
+        (
+            "float8",
+            "6.910000000000001e+21",
+            4_933_527_881_869_689_812,
+            None,
+        ),
+        (
+            "float8",
+            "3.2999999999999998e+22",
+            4_943_813_004_708_415_178,
+            None,
+        ),
     ];
     for (type_name, text, ordinal, canonical) in cases {
         let codec = codec(type_name, None);
@@ -639,6 +655,8 @@ fn float_text_outside_the_form_is_invalid_value() {
         &ones,
         "1e-400",
         "0.30000000000000001",
+        "6.91e+21",
+        "3.3e+22",
     ] {
         cases.push(("float8", text));
     }
@@ -648,6 +666,8 @@ fn float_text_outside_the_form_is_invalid_value() {
         "0.1000000015",
         "1.4e-45",
         "16777217.000000001",
+        "7.24436e+08",
+        "-5.495409e+07",
         // Just below the halfway point to 2^128: the largest float4, not
         // infinity, but not its shortest text.
         "3.4028235677973366e+38",
@@ -668,6 +688,7 @@ fn float_text_outside_the_form_is_invalid_value() {
     assert_eq!(
         parse_error("float4", None, "1000000").to_string(),
         "'1000000' is not a valid float4 value: expected a number with the shortest digits \
-         that read back as the value, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+         closer to the value than to any other float, as PostgreSQL prints it, such as 0.1, \
+         -2.5 or 1e+20"
     );
 }

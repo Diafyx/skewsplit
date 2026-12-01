@@ -581,7 +581,7 @@
           "rows": 4000
         }
       },
-      "error": "invalid_value: '1e2' is not a valid float8 value: expected a number with the shortest digits that read back as the value, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+      "error": "invalid_value: '1e2' is not a valid float8 value: expected a number with the shortest digits closer to the value than to any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
     },
     {
       "name": "error-invalid-value-float-layout.json",
@@ -601,7 +601,7 @@
           "rows": 3000
         }
       },
-      "error": "invalid_value: '1000000' is not a valid float4 value: expected a number with the shortest digits that read back as the value, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+      "error": "invalid_value: '1000000' is not a valid float4 value: expected a number with the shortest digits closer to the value than to any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
     },
     {
       "name": "error-invalid-value-float-not-shortest.json",
@@ -622,7 +622,7 @@
           "rows": 4000
         }
       },
-      "error": "invalid_value: '-1.0' is not a valid float8 value: expected a number with the shortest digits that read back as the value, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+      "error": "invalid_value: '-1.0' is not a valid float8 value: expected a number with the shortest digits closer to the value than to any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
     },
     {
       "name": "error-invalid-value-float-special.json",
@@ -663,7 +663,48 @@
           "rows": 3000
         }
       },
-      "error": "invalid_value: '3.4028235677973366e+38' is not a valid float4 value: expected a number with the shortest digits that read back as the value, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+      "error": "invalid_value: '3.4028235677973366e+38' is not a valid float4 value: expected a number with the shortest digits closer to the value than to any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+    },
+    {
+      "name": "error-invalid-value-float4-halfway.json",
+      "input": {
+        "column": "ratio",
+        "type": "float4",
+        "partitions": 3,
+        "null_rows": 30,
+        "mcv": [],
+        "histogram": {
+          "bounds": [
+            "0.1",
+            "1.5",
+            "2.5",
+            "7.24436e+08"
+          ],
+          "rows": 3000
+        }
+      },
+      "error": "invalid_value: '7.24436e+08' is not a valid float4 value: expected a number with the shortest digits closer to the value than to any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+    },
+    {
+      "name": "error-invalid-value-float8-halfway.json",
+      "input": {
+        "column": "price",
+        "type": "float8",
+        "partitions": 4,
+        "null_rows": 0,
+        "mcv": [],
+        "histogram": {
+          "bounds": [
+            "-1000.5",
+            "-1",
+            "0",
+            "2.5",
+            "6.91e+21"
+          ],
+          "rows": 4000
+        }
+      },
+      "error": "invalid_value: '6.91e+21' is not a valid float8 value: expected a number with the shortest digits closer to the value than to any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
     },
     {
       "name": "error-invalid-value-negative-zero.json",

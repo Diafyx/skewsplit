@@ -58,14 +58,15 @@ _UUID_OFFSET: Final = 2**127
 # Where the hyphens go: after 8, 12, 16 and 20 of the 32 hexadecimal digits.
 _UUID_GROUPS: Final = ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32))
 # A float as PostgreSQL prints it: digits, maybe a fraction, maybe an exponent.
-# The text must also be the shortest that reads back, which the codec checks by
-# printing the value again.
+# The text must also be the value's shortest, which the codec checks by printing
+# the value again.
 _FLOAT: Final = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e[+-][0-9]{2,3})?")
 # PostgreSQL's longest float text has 24 characters, such as
 # -2.2250738585072014e-308; anything much longer is not in the form.
 _FLOAT_CHARS: Final = 32
-# A float4 reads back from at most 9 significant digits.
-_MAX_FLOAT_DIGITS: Final = 9
+# A float4's text has at most 9 significant digits and a float8's at most 17.
+_FLOAT4_DIGITS: Final = 9
+_FLOAT8_DIGITS: Final = 17
 _DOUBLE_EXPONENT_BITS: Final = 11
 # PostgreSQL writes a float with an exponent when its first digit is below 10^-4.
 _FLOAT_LOWEST_FIXED: Final = 4
@@ -296,9 +297,10 @@ class FloatCodec(Codec):
         self._infinity = ((1 << exponent_bits) - 1) << fraction_bits
         self._fixed = fixed
         self._double = exponent_bits == _DOUBLE_EXPONENT_BITS
+        self._digits = _FLOAT8_DIGITS if self._double else _FLOAT4_DIGITS
         form = (
-            "a number with the shortest digits that read back as the value, as PostgreSQL"
-            " prints it, such as 0.1, -2.5 or 1e+20"
+            "a number with the shortest digits closer to the value than to any other float, as"
+            " PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
         )
         largest = self._infinity - 1
         super().__init__(type_name, -largest, largest, form)
@@ -360,6 +362,18 @@ class FloatCodec(Codec):
         high = (here + self._value(magnitude + 1)) / 2
         return value < high or (value == high and even)
 
+    def _inside(self, magnitude: int, value: Fraction) -> bool:
+        """Whether a value is closer to this positive magnitude's float than to either neighbour.
+
+        A value exactly halfway between two floats reads back as the one with
+        an even magnitude, but PostgreSQL never prints one: its output must
+        not rely on the reader rounding a tie to even.
+        """
+        here = self._value(magnitude)
+        low = (self._value(magnitude - 1) + here) / 2
+        high = (here + self._value(magnitude + 1)) / 2
+        return low < value < high
+
     def _nearest(self, value: Fraction) -> int:
         """Return the magnitude a non-negative value rounds to, or that of infinity."""
         try:
@@ -375,32 +389,35 @@ class FloatCodec(Codec):
         return magnitude
 
     def _shortest(self, magnitude: int) -> tuple[str, int]:
-        """Return the shortest digits that read back as this magnitude's value.
+        """Return the shortest digits closer to this magnitude's value than to any other float.
 
         Returns the digits, with no zero at either end, and the decimal
         exponent of the first one. Of two candidates of that length, the one
         closer to the value wins, and of two as close, the one whose last
-        digit is even, as PostgreSQL chooses: 33539.0625 is 33539.062.
+        digit is even, as PostgreSQL chooses: 33539.0625 is 33539.062. A text
+        halfway between two floats is never a candidate: the float4
+        724435968 is 7.2443597e+08, not 7.24436e+08.
         """
         if self._double:
             # repr gives the shortest digits that read back, the closest of
-            # them, and of two as close the one with an even last digit.
-            _, digit_tuple, exponent = Decimal(repr(self._as_double(magnitude))).as_tuple()
-            digits = "".join(map(str, digit_tuple)).rstrip("0")
-            return digits, int(exponent) + len(digit_tuple) - 1
+            # them, and of two as close the one with an even last digit. They
+            # are the answer unless they are halfway to a neighbour.
+            text = repr(self._as_double(magnitude))
+            if self._inside(magnitude, Fraction(text)):
+                _, digit_tuple, exponent = Decimal(text).as_tuple()
+                digits = "".join(map(str, digit_tuple)).rstrip("0")
+                return digits, int(exponent) + len(digit_tuple) - 1
         value = self._value(magnitude)
         first = _decimal_exponent(value)
-        for precision in range(1, _MAX_FLOAT_DIGITS + 1):
+        for precision in range(1, self._digits + 1):
             step = Fraction(10) ** (first - precision + 1)
             below = value // step
-            fits = [
-                count for count in (below, below + 1) if self._rounds_to(magnitude, count * step)
-            ]
+            fits = [count for count in (below, below + 1) if self._inside(magnitude, count * step)]
             if fits:
                 count = min(fits, key=lambda count: (abs(count * step - value), count % 2))
                 digits = str(count)
                 return digits.rstrip("0"), first - precision + len(digits)
-        raise AssertionError(magnitude)  # pragma: no cover -- 9 digits always read back
+        raise AssertionError(magnitude)  # pragma: no cover -- 9 or 17 digits always fit
 
     def _as_double(self, magnitude: int) -> float:
         """Return the float8 of a magnitude."""

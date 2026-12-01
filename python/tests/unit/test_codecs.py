@@ -138,6 +138,12 @@ def test_limits(
         # as other floats, so the farther ...045 and ...775 win.
         ("float8", None, "7.120236347223045e-307", 27021597764222976, None),
         ("float4", None, "1.2621775e-29", 260046848, None),
+        # A text exactly halfway to a neighbour reads back but never fits:
+        # 7.24436e+08, 5.495409e+07, 6.91e+21 and 3.3e+22 are halfway.
+        ("float4", None, "7.2443597e+08", 1311553552, None),
+        ("float4", None, "-5.4954088e+07", -1280418330, None),
+        ("float8", None, "6.910000000000001e+21", 4933527881869689812, None),
+        ("float8", None, "3.2999999999999998e+22", 4943813004708415178, None),
     ],
 )
 def test_parse_and_text(
@@ -283,6 +289,8 @@ def test_literal(type_name: str, scale: int | None, text: str, literal: str) -> 
                 "1" * 40,
                 "1e-400",
                 "0.30000000000000001",
+                "6.91e+21",
+                "3.3e+22",
             )
         ),
         *(
@@ -293,6 +301,8 @@ def test_literal(type_name: str, scale: int | None, text: str, literal: str) -> 
                 "0.1000000015",
                 "1.4e-45",
                 "16777217.000000001",
+                "7.24436e+08",
+                "-5.495409e+07",
                 # Just below the halfway point to 2^128, so the largest float4
                 # (3.4028235e+38) and not infinity; a float8 rounds it up to
                 # that point, so it must not be read through one.
@@ -371,7 +381,8 @@ def test_the_uuid_message_names_its_form() -> None:
 def test_the_float_message_names_its_form() -> None:
     assert parse_error("float4", "1000000").message == (
         "'1000000' is not a valid float4 value: expected a number with the shortest digits"
-        " that read back as the value, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
+        " closer to the value than to any other float, as PostgreSQL prints it, such as 0.1,"
+        " -2.5 or 1e+20"
     )
 
 

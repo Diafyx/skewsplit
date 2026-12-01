@@ -144,7 +144,7 @@ the error `invalid_value`. Output values use the same form.
 | `timestamp` | `YYYY-MM-DD HH:MM:SS`, optionally followed by `.` and 1 to 6 digits. Hours 00 to 23, minutes and seconds 00 to 59. Output leaves out a zero fraction and trailing zeros of the fraction | `2026-11-18 15:30:00.25` |
 | `timestamptz` | The `timestamp` form followed by `+00` | `2026-11-18 15:30:00.25+00` |
 | `uuid` | `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`: 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12 | `a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11` |
-| `float4`, `float8` | The shortest digits that read back as the value, laid out as below; `-0` reads as 0. Output writes 0 as `0` | `0.1`, `-2.5`, `1e+06` (`float4`), `1000000` (`float8`), `1.5e-07` |
+| `float4`, `float8` | The shortest digits closer to the value than to any other float, laid out as below; `-0` reads as 0. Output writes 0 as `0` | `0.1`, `-2.5`, `1e+06` (`float4`), `1000000` (`float8`), `1.5e-07` |
 
 PostgreSQL reads a `uuid` in other forms too, such as upper case, in braces or
 without hyphens, but prints only this one, so this is the only form the input
@@ -158,12 +158,16 @@ no ordinal. The text form of a nonzero
 float is found in two steps, as PostgreSQL 12 and later print a float with
 `extra_float_digits` set to 1 or more:
 
-1. **Digits.** Take the smallest `n` such that some decimal with `n`
-   significant digits reads back as the value. Of the decimals with `n`
-   significant digits that read back as it, take the one closest to the
-   value, and of two as close, the one whose last digit is even. Write its
-   digits `d1 d2 ... dk` without trailing zeros, and let `e` be the exponent
-   of `d1`, so that the decimal is `d1.d2...dk × 10^e`.
+1. **Digits.** A decimal *fits* the value when it is closer to the value
+   than to any other float. A decimal exactly halfway between the value and
+   a neighbour does not fit, even when it reads back as the value:
+   PostgreSQL never prints one, so that reading it does not depend on the
+   reader rounding a tie to even. Take the smallest `n` such that some
+   decimal with `n` significant digits fits. Of the decimals with `n`
+   significant digits that fit, take the one closest to the value, and of
+   two as close, the one whose last digit is even. Write its digits
+   `d1 d2 ... dk` without trailing zeros, and let `e` be the exponent of
+   `d1`, so that the decimal is `d1.d2...dk × 10^e`.
 2. **Layout.** With `P` 6 for `float4` and 15 for `float8`:
    - when `-4 ≤ e < P`, the decimal without an exponent: `0.00d1d2...` when
      `e < 0`, the digits with zeros up to the units when `e ≥ k - 1`, and
@@ -198,6 +202,10 @@ cannot appear in the input. Section 6 explains why the predicates still cover su
   -4607182418800017408. `float4` `0.1` has ordinal 1036831949.
 - `float4` 33539.0625 is written `33539.062`: `33539.062` and `33539.063` are
   as close, and 2 is even.
+- `float4` 724435968 is written `7.2443597e+08`, not `7.24436e+08`:
+  724436000 is exactly halfway to the next `float4`, 724436032, so it does
+  not fit, and neither does any other decimal of 6 or 7 digits. `7.24436e+08`
+  is `invalid_value`.
 - `float4` `1000000` is `invalid_value` (written `1e+06`), and so is `float8`
   `0.10` (written `0.1`). `float4` `1e+39` is `value_out_of_range`.
 

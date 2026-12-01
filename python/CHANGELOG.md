@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/Diafyx/skewsplit/compare/python-v0.3.0...python-v0.4.0) (2026-12-01)
+
+
+### Features
+
+* **spec:** split float columns into ranges (spec 1.3) ([#165](https://github.com/Diafyx/skewsplit/issues/165)) ([69e2358](https://github.com/Diafyx/skewsplit/commit/69e2358b8c80895ee61aef732ac190b97f05a64b))
+
 ## [0.3.0](https://github.com/Diafyx/skewsplit/compare/python-v0.2.1...python-v0.3.0) (2026-11-30)
 
 

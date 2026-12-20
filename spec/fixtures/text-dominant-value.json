@@ -1,0 +1,96 @@
+{
+  "description": "In byte order: AT 0, CH 1, DE 2, FR 3, PL 4, SE 5, US 6. R = 940. DE is dominant (500 * 4 >= 940); US is not (40 * 4 = 160). Buckets hold 100 rows. DE lies inside the bucket from CH to FR, halfway by ordinal: 100 * (2 - 1) / (3 - 1) = 50, so the segment below DE holds 150 rows and the one above 250 + 40 = 290, which gets the extra range. Its target is 145: x_hi is PL with 150, 5 away, and x_lo is FR with 50, 95 away, so the split point is PL. Skew score (2 * 500 * 4 * 1000 + 1000) / 2000 = 2000.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 4,
+    "null_rows": 60,
+    "mcv": [
+      {
+        "value": "US",
+        "rows": 40
+      },
+      {
+        "value": "DE",
+        "rows": 500
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "AT",
+        "CH",
+        "FR",
+        "PL",
+        "SE"
+      ],
+      "rows": 400
+    }
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 1000,
+      "null": 60,
+      "non_null": 940
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 60
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "DE"
+        },
+        "sql": "\"ref\" < 'DE'",
+        "estimated_rows": 150
+      },
+      {
+        "kind": "value",
+        "value": "DE",
+        "sql": "\"ref\" = 'DE'",
+        "estimated_rows": 500
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "DE"
+        },
+        "upper": {
+          "op": "<",
+          "value": "PL"
+        },
+        "sql": "\"ref\" > 'DE' AND \"ref\" < 'PL'",
+        "estimated_rows": 150
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "PL"
+        },
+        "upper": null,
+        "sql": "\"ref\" >= 'PL'",
+        "estimated_rows": 140
+      }
+    ],
+    "skew_score": 2.0,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "DE",
+        "rows": 500
+      }
+    ],
+    "source": null
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "description": "A text sample from a column that does not sort by bytes; collate is copied to the result. n = 1 + 9 = 10 and S = 9. b with 3 sampled rows and NaN with 2 are common: (2 x 3 x 100 + 10) / 20 = 30 and 20 rows, in byte order, where N comes before b. The others in byte order are the empty text, B, a and U+00C9: h = 4, m = 3, and the bounds are positions 0 to 3. null_rows = 10, H = 100 - 10 - 50 = 40.",
+  "input": {
+    "column": "city",
+    "type": "text",
+    "collate": "C",
+    "partitions": 4,
+    "rows_estimate": 100,
+    "sample_null_rows": 1,
+    "sample_values": [
+      {
+        "value": "b",
+        "rows": 3
+      },
+      {
+        "value": "B",
+        "rows": 1
+      },
+      {
+        "value": "a",
+        "rows": 1
+      },
+      {
+        "value": "É",
+        "rows": 1
+      },
+      {
+        "value": "NaN",
+        "rows": 2
+      },
+      {
+        "value": "",
+        "rows": 1
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "input": {
+      "column": "city",
+      "type": "text",
+      "collate": "C",
+      "partitions": 4,
+      "null_rows": 10,
+      "mcv": [
+        {
+          "value": "NaN",
+          "rows": 20
+        },
+        {
+          "value": "b",
+          "rows": 30
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "",
+          "B",
+          "a",
+          "É"
+        ],
+        "rows": 40
+      },
+      "source": {
+        "statistics": "sample",
+        "rows_estimate": 100,
+        "sample_rows": 10,
+        "unestimated_rows": 0,
+        "warnings": []
+      }
+    }
+  }
+}

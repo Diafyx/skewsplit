@@ -340,10 +340,10 @@ fn messages_are_python_s() {
         ),
         (
             &[
-                ("type", Some(r#""text""#)),
+                ("type", Some(r#""jsonb""#)),
                 ("scale", Some("123456789012345678901234567890")),
             ],
-            "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, numeric",
+            "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, numeric",
         ),
         (
             &[
@@ -520,6 +520,20 @@ fn the_builder_writes_the_fields_in_the_order_of_section_1() {
 }
 
 #[test]
+fn the_builder_compares_text_with_the_c_collation() {
+    let builder = InputBuilder::new("name", "text", 2)
+        .collate_c()
+        .histogram(["B", "a", "b"], 10);
+    let expected = r#"{"column": "name", "type": "text", "collate": "C", "partitions": 2, "null_rows": 0, "mcv": [], "histogram": {"bounds": ["B", "a", "b"], "rows": 10}}"#;
+    assert_eq!(builder.to_value().to_json(None).unwrap(), expected);
+    let input = builder.build().unwrap();
+    assert!(input.collate());
+    assert_eq!(input.bounds(), [0, 1, 2]);
+    let without = InputBuilder::new("name", "text", 2).build().unwrap();
+    assert!(!without.collate());
+}
+
+#[test]
 fn the_builder_fails_as_json_does() {
     let base = || InputBuilder::new("id", "int4", 2);
     let cases = [
@@ -529,9 +543,10 @@ fn the_builder_fails_as_json_does() {
         ),
         (InputBuilder::new("", "int4", 2), ErrorCode::InvalidColumn),
         (
-            InputBuilder::new("id", "text", 2),
+            InputBuilder::new("id", "jsonb", 2),
             ErrorCode::UnsupportedType,
         ),
+        (base().collate_c(), ErrorCode::UnsupportedType),
         (base().null_rows(u64::MAX), ErrorCode::InvalidRows),
         (base().common_value("7", 0), ErrorCode::InvalidRows),
         (

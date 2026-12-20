@@ -1,0 +1,50 @@
+{
+  "description": "A text column that sorts by bytes. T = 1000; null_rows = round(0.1 x 1000) = 100, New York has 300 rows and NaN 100: text has no special values, so NaN is a common value like any other and unestimated_rows is 0. The histogram holds 1000 - 100 - 400 = 500 rows.",
+  "input": {
+    "column": "city",
+    "type": "text",
+    "partitions": 4,
+    "reltuples": [
+      "1000"
+    ],
+    "null_frac": "0.1",
+    "most_common_vals": "{\"New York\",NaN}",
+    "most_common_freqs": "{0.3,0.1}",
+    "histogram_bounds": "{Boston,\"St. John's\",Zürich}",
+    "modified_since_analyze": 0
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "input": {
+      "column": "city",
+      "type": "text",
+      "partitions": 4,
+      "null_rows": 100,
+      "mcv": [
+        {
+          "value": "New York",
+          "rows": 300
+        },
+        {
+          "value": "NaN",
+          "rows": 100
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "Boston",
+          "St. John's",
+          "Zürich"
+        ],
+        "rows": 500
+      },
+      "source": {
+        "statistics": "pg_stats",
+        "rows_estimate": 1000,
+        "unestimated_rows": 0,
+        "modified_since_analyze": 0,
+        "warnings": []
+      }
+    }
+  }
+}

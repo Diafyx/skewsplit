@@ -1,0 +1,26 @@
+{
+  "description": "The same text twice.",
+  "input": {
+    "column": "city",
+    "type": "text",
+    "partitions": 4,
+    "rows_estimate": 100,
+    "sample_null_rows": 1,
+    "sample_values": [
+      {
+        "value": "a",
+        "rows": 1
+      },
+      {
+        "value": "a",
+        "rows": 2
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "duplicate_value"
+    }
+  }
+}

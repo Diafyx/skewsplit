@@ -1,0 +1,30 @@
+{
+  "description": "The same text twice in mcv.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "a",
+        "rows": 5
+      },
+      {
+        "value": "b",
+        "rows": 1
+      },
+      {
+        "value": "a",
+        "rows": 2
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "duplicate_value"
+    }
+  }
+}

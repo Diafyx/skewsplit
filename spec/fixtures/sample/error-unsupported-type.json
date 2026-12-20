@@ -1,15 +1,15 @@
 {
-  "description": "text is not a type of spec section 2.",
+  "description": "jsonb is not a type of spec section 2.",
   "input": {
     "column": "c",
-    "type": "text",
+    "type": "jsonb",
     "partitions": 4,
     "rows_estimate": 1000,
     "sample_null_rows": 0,
     "sample_values": []
   },
   "expected": {
-    "spec_version": "1.3",
+    "spec_version": "1.4",
     "error": {
       "code": "unsupported_type"
     }

@@ -373,7 +373,7 @@ fn messages_shorten_long_values() {
 #[test]
 fn codec_for_rejects_unsupported_types() {
     let cases: [(&str, Option<i64>, &str); 6] = [
-        ("text", None, "type 'text' is not supported"),
+        ("jsonb", None, "type 'jsonb' is not supported"),
         ("numeric", None, "needs its declared scale"),
         ("numeric", Some(-1), "outside 0 to 1000"),
         ("numeric", Some(1001), "outside 0 to 1000"),
@@ -384,6 +384,83 @@ fn codec_for_rejects_unsupported_types() {
         let error = codec_for(type_name, scale).expect_err("the type is refused");
         assert_eq!(error.code(), ErrorCode::UnsupportedType);
         assert!(error.message().contains(message), "{error}");
+    }
+}
+
+// The cases of the Python tests of the text codec.
+#[test]
+fn a_text_ordinal_is_its_position_in_byte_order() {
+    // U+FF5A is below U+1F600, though not in UTF-16; "b" is below "bc".
+    let ordered = ["", "B", "b", "bc", "\u{e9}", "\u{ff5a}", "\u{1f600}"];
+    let values = ordered.iter().rev().copied().chain(["b"]);
+    let codec = codec("text", None).for_values(values).unwrap();
+    assert_eq!((codec.min_ordinal(), codec.max_ordinal()), (0, 6));
+    for (ordinal, text) in (0..).zip(ordered) {
+        assert_eq!(codec.parse(text).unwrap(), ordinal);
+        assert_eq!(codec.text(ordinal).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_text_codec_without_values_has_no_ordinals() {
+    let codec = codec("text", None);
+    assert_eq!((codec.min_ordinal(), codec.max_ordinal()), (0, -1));
+    assert_eq!(codec.canonical("a").unwrap(), "a");
+    assert_eq!(codec.special_values(), [""; 0]);
+}
+
+#[test]
+fn a_codec_of_another_type_does_not_read_the_values() {
+    let codec = codec("int4", None);
+    assert_eq!(codec.for_values(["x"]).unwrap(), codec);
+    assert_eq!(codec.canonical("-5").unwrap(), "-5");
+}
+
+#[test]
+fn a_text_outside_the_input_is_out_of_range() {
+    let codec = codec("text", None).for_values(["a", "b"]).unwrap();
+    for (error, what) in [
+        (codec.parse("aa").unwrap_err(), "'aa'"),
+        (codec.text(2).unwrap_err(), "ordinal 2"),
+        (codec.text(-1).unwrap_err(), "ordinal -1"),
+    ] {
+        assert_eq!(error.code(), ErrorCode::ValueOutOfRange);
+        assert_eq!(
+            error.message(),
+            format!("{what} is not among the 2 distinct texts of the input")
+        );
+    }
+}
+
+#[test]
+fn text_with_a_nul_is_invalid() {
+    let codec = codec("text", None);
+    for error in [
+        codec.parse("a\0 bc").unwrap_err(),
+        codec.canonical("a\0 bc").unwrap_err(),
+        codec.for_values(["a", "a\0 bc"]).unwrap_err(),
+    ] {
+        assert_eq!(error.code(), ErrorCode::InvalidValue);
+        assert_eq!(
+            error.message(),
+            r"'a\x00 bc' is not a valid text value: expected text without U+0000 or an unpaired surrogate"
+        );
+    }
+}
+
+#[test]
+fn text_literals_double_quotes_and_backslashes() {
+    for (text, literal) in [
+        ("", "''"),
+        ("ORD-000123", "'ORD-000123'"),
+        ("it's", "'it''s'"),
+        (r"a\b", r"E'a\\b'"),
+        (r"\", r"E'\\'"),
+        (r"\'; --", r"E'\\''; --'"),
+        ("new\nline", "'new\nline'"),
+    ] {
+        let codec = codec("text", None).for_values([text]).unwrap();
+        assert_eq!(codec.literal(0).unwrap(), literal);
     }
 }
 
@@ -428,10 +505,10 @@ fn messages_quote_values_like_python() {
         let error = parse_error("int4", None, text);
         assert!(error.message().starts_with(start), "{error}");
     }
-    let error = codec_for("text", None).unwrap_err();
+    let error = codec_for("jsonb", None).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, numeric"
+        "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, numeric"
     );
     let error = codec("uuid", None).parse("x").unwrap_err();
     assert_eq!(

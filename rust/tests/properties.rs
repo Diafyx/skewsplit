@@ -34,7 +34,7 @@ use skewsplit::plan::{Kind, Op, Plan, Predicate, WarningCode};
 use skewsplit::planner::plan;
 use skewsplit::sample::from_sample;
 
-const TYPES: [&str; 10] = [
+const TYPES: [&str; 11] = [
     "int2",
     "int4",
     "int8",
@@ -45,6 +45,32 @@ const TYPES: [&str; 10] = [
     "uuid",
     "float4",
     "float8",
+    "text",
+];
+/// The text values of the inputs, and the texts between them that an input
+/// may leave out: the empty text, shared prefixes, quotes, backslashes, and
+/// characters of one to four UTF-8 bytes.
+const TEXTS: [&str; 20] = [
+    "",
+    " ",
+    "'",
+    "''",
+    "A",
+    "B",
+    "E'",
+    "\\",
+    "\\'",
+    "a",
+    "a'",
+    "a\\",
+    "aa",
+    "b",
+    "ORD-000123",
+    "ORD-000124",
+    "\u{e9}",
+    "\u{20ac}",
+    "\u{ff5a}",
+    "\u{1f600}",
 ];
 /// Names that need quoting, including a double quote and an SQL keyword.
 const COLUMNS: [&str; 5] = ["c", "customer_id", "a\"b", "Order Id", "select"];
@@ -173,7 +199,10 @@ fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
 impl Case {
     fn new(draw: &Draw) -> Self {
         let scale = (draw.type_name == "numeric").then_some(draw.scale);
-        let codec = codec_for(draw.type_name, scale).unwrap();
+        // For text, a codec that knows every text of TEXTS, not only the input's.
+        let codec = codec_for(draw.type_name, scale)
+            .and_then(|codec| codec.for_values(TEXTS))
+            .unwrap();
         let (min, max) = (codec.min_ordinal(), codec.max_ordinal());
         // Spans of ordinals are u128: for uuid they reach 2^128 - 1, which
         // no i128 holds. The window is at least 10 wide, so `starts` fits.
@@ -417,13 +446,66 @@ proptest! {
     }
 }
 
+/// A text that PostgreSQL can hold, often from a few characters, so that texts
+/// share prefixes and hold quotes and backslashes.
+fn pg_texts() -> impl Strategy<Value = String> {
+    prop_oneof![
+        vec(select(vec!['a', 'b', '\'', '\\', 'E']), 0..=5).prop_map(String::from_iter),
+        any::<String>().prop_map(|text| text.replace('\0', "")),
+    ]
+}
+
+/// Whether a text matches a predicate, comparing the bytes.
+fn text_matches(predicate: &Predicate, text: &str) -> bool {
+    let text = text.as_bytes();
+    match &predicate.kind {
+        Kind::Null | Kind::Hash(_) => false,
+        Kind::Value(value) => text == value.as_bytes(),
+        Kind::Range { lower, upper } => {
+            lower.as_ref().is_none_or(|bound| match bound.op {
+                Op::AtLeast => text >= bound.value.as_bytes(),
+                _ => text > bound.value.as_bytes(),
+            }) && upper
+                .as_ref()
+                .is_none_or(|bound| text < bound.value.as_bytes())
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    // Also the texts that the sample does not have (spec section 6).
+    #[test]
+    fn every_text_matches_exactly_one_predicate(
+        counts in proptest::collection::btree_map(pg_texts(), 1..=1000_i128, 0..=12),
+        others in vec(pg_texts(), 0..=8),
+        partitions in 1..=12_i128,
+    ) {
+        let entries = counts.iter().map(|(value, rows)| sample_entry(value, *rows)).collect();
+        let total = counts.values().sum();
+        let result = plan(&from_sample(&sample_input("text", partitions, total, 0, entries)).unwrap()).unwrap();
+        for part in &result.parts {
+            if let Kind::Range { lower, upper } = &part.kind {
+                for bound in [lower, upper].into_iter().flatten() {
+                    prop_assert!(counts.contains_key(&bound.value), "{}", part.sql);
+                }
+            }
+        }
+        for text in counts.keys().chain(&others) {
+            let hits = result.parts.iter().filter(|part| text_matches(part, text)).count();
+            prop_assert_eq!(hits, 1, "{:?}", text);
+        }
+    }
+}
+
 // Array text (spec section 12).
 
 /// The characters PostgreSQL quotes an element for.
 const SPECIAL: [char; 11] = [
     '{', '}', ',', '"', '\\', ' ', '\t', '\n', '\r', '\x0b', '\x0c',
 ];
-const ARRAY_TYPES: [(&str, Option<i64>); 11] = [
+const ARRAY_TYPES: [(&str, Option<i64>); 12] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
@@ -435,6 +517,7 @@ const ARRAY_TYPES: [(&str, Option<i64>); 11] = [
     ("uuid", None),
     ("float4", None),
     ("float8", None),
+    ("text", None),
 ];
 const MAX_ITEMS: usize = 20;
 /// The characters that matter, so that random text often gets past the first
@@ -513,7 +596,7 @@ proptest! {
         fractions in vec(any::<u128>(), 0..=MAX_ITEMS),
         lower in lowers(),
     ) {
-        let codec = array_codec(index);
+        let codec = array_codec(index).for_values(TEXTS).unwrap();
         let (min, max) = (codec.min_ordinal(), codec.max_ordinal());
         // uuid has 2^128 ordinals, one more than a u128 holds: then every
         // drawn number is an offset.
@@ -535,7 +618,7 @@ proptest! {
         match parse_values(&text, &codec) {
             Ok(values) => {
                 for value in values {
-                    let again = codec.text(codec.parse(&value).unwrap()).unwrap();
+                    let again = codec.canonical(&value).unwrap();
                     prop_assert_eq!(again, value);
                 }
             }
@@ -1155,7 +1238,7 @@ proptest! {
     #[test]
     fn any_statistics_give_an_input_or_a_spec_error(
         column in select(vec!["c", ""]),
-        type_name in select(vec!["int4", "date", "numeric", "text"]),
+        type_name in select(vec!["int4", "date", "numeric", "text", "jsonb"]),
         partitions in 0..=3_i128,
         reltuples in prop_oneof![vec(near_statistics().prop_map(Value::from), 0..=2).prop_map(Value::Array), any_field()],
         null_frac in prop_oneof![near_statistics().prop_map(Value::from), any_field()],

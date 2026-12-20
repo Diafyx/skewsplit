@@ -78,6 +78,17 @@ def test_the_report_aligns_wide_row_counts_and_shows_the_scale() -> None:
     ]
 
 
+def test_the_report_keeps_each_line_whole() -> None:
+    """A text value is data: a line break or a terminal code in it must not reach the terminal."""
+    value = "a\nb\x1b[2J\u00e9"
+    data = {**SECTION_1, "type": "text", "mcv": [{"value": value, "rows": 500}]}
+    result = plan({**data, "histogram": None})
+    assert result.report.split("\n")[4].endswith(r" = 'a\nb\x1b[2J" + "\u00e9'")
+    assert result.report.isascii() is False
+    assert all(line.isprintable() for line in result.report.split("\n"))
+    assert result.parts[2].sql == f"\"customer_id\" = '{value}'"
+
+
 def test_the_report_of_a_plan_without_rows() -> None:
     empty = {"column": "c", "type": "int4", "partitions": 3, "null_rows": 0, "mcv": []}
     lines = plan({**empty, "histogram": None}).report.split("\n")

@@ -10,7 +10,7 @@ import re
 from fractions import Fraction
 from typing import Any, Final, NoReturn
 
-from skewsplit.core.codecs import Codec, codec_for
+from skewsplit.core.codecs import codec_for
 from skewsplit.core.errors import ErrorCode, SpecError
 from skewsplit.core.inputs import parse_input
 from skewsplit.core.pgarray import parse_elements
@@ -68,7 +68,7 @@ def from_pg_stats(data: object) -> dict[str, object]:
     common = _common_values(fields["most_common_vals"], fields["most_common_freqs"], total)
     unestimated = sum(rows for value, rows in common if value in special)
     mcv = [
-        {"value": _value(codec, value), "rows": rows}
+        {"value": codec.canonical(value), "rows": rows}
         for value, rows in common
         if value not in special
     ]
@@ -79,7 +79,7 @@ def from_pg_stats(data: object) -> dict[str, object]:
         bounds, kept = _histogram(fields["histogram_bounds"], histogram_rows, special)
         unestimated += histogram_rows - kept
         if len(bounds) >= 2:  # noqa: PLR2004 -- a histogram needs two bounds
-            histogram = {"bounds": [_value(codec, bound) for bound in bounds], "rows": kept}
+            histogram = {"bounds": [codec.canonical(bound) for bound in bounds], "rows": kept}
     result: dict[str, object] = {"column": fields["column"], "type": fields["type"]}
     if "scale" in fields:
         result["scale"] = fields["scale"]
@@ -169,10 +169,6 @@ def _warnings(rows: int, unestimated: int, modified: int | None) -> list[dict[st
             }
         )
     return warnings
-
-
-def _value(codec: Codec, text: str) -> str:
-    return codec.text(codec.parse(text))
 
 
 def _number(text: str, what: str) -> Fraction:

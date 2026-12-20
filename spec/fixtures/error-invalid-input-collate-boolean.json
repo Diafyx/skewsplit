@@ -1,0 +1,23 @@
+{
+  "description": "collate is a JSON string, not true.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "collate": true,
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "7",
+        "rows": 5
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "invalid_input"
+    }
+  }
+}

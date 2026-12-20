@@ -1,0 +1,13 @@
+{
+  "description": "U+0000 may stand in a quoted element, but no text value can hold it.",
+  "input": {
+    "text": "{a,\"b\u0000\"}",
+    "type": "text"
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "description": "collate is only for text.",
+  "input": {
+    "column": "ref",
+    "type": "int4",
+    "collate": "C",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "7",
+        "rows": 5
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "unsupported_type"
+    }
+  }
+}

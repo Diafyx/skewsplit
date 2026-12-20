@@ -34,7 +34,7 @@ const REQUIRED: [&str; 6] = [
     "sample_null_rows",
     "sample_values",
 ];
-const OPTIONAL: [&str; 1] = ["scale"];
+const OPTIONAL: [&str; 2] = ["scale", "collate"];
 /// A common value holds at least a thousandth of the ordinary sampled rows,
 /// and the histogram has at most this many buckets.
 pub const RESOLUTION: i128 = 1000;
@@ -65,6 +65,11 @@ pub fn from_sample(data: &Value) -> Result<Value, SpecError> {
         .and_then(Value::as_array)
         .unwrap_or_default();
     let (total, nulls, size) = counts(fields, entries)?;
+    let codec = codec.for_values(
+        entries
+            .iter()
+            .filter_map(|entry| entry.get("value").and_then(Value::as_str)),
+    )?;
     let (values, special_rows) = read_values(&codec, entries)?;
 
     // count × T / n, rounded half up; 0 for an empty sample. With every
@@ -111,8 +116,10 @@ pub fn from_sample(data: &Value) -> Result<Value, SpecError> {
     let mut result = Object::new();
     result.insert("column", field("column"));
     result.insert("type", field("type"));
-    if fields.contains_key("scale") {
-        result.insert("scale", field("scale"));
+    for key in OPTIONAL {
+        if fields.contains_key(key) {
+            result.insert(key, field(key));
+        }
     }
     result.insert("partitions", field("partitions"));
     result.insert("null_rows", Value::from(null_rows));
@@ -195,7 +202,7 @@ fn read_values(codec: &Codec, entries: &[Value]) -> Result<(Values, i128), SpecE
         }
         let ordinal = codec.parse(text)?;
         if ordinary.insert(ordinal, rows).is_some() {
-            return Err(duplicate(&codec.text(ordinal).unwrap_or_default()));
+            return Err(duplicate(&codec.shown(ordinal)));
         }
     }
     // A BTreeMap iterates its keys in order, so the values come sorted.
@@ -246,6 +253,9 @@ fn shape(data: &Value) -> Result<&Object, SpecError> {
     };
     inputs::keys(fields, &REQUIRED, &OPTIONAL, "the sample")?;
     inputs::expect(fields, "type", Kind::String)?;
+    if fields.contains_key("collate") {
+        inputs::expect(fields, "collate", Kind::String)?;
+    }
     for key in ["scale", "rows_estimate", "sample_null_rows"] {
         if fields.contains_key(key) {
             inputs::expect(fields, key, Kind::Integer)?;

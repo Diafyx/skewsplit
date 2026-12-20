@@ -25,7 +25,7 @@ _REQUIRED: Final = (
     "sample_null_rows",
     "sample_values",
 )
-_OPTIONAL: Final = ("scale",)
+_OPTIONAL: Final = ("scale", "collate")
 # A common value holds at least a thousandth of the ordinary sampled rows, and
 # the histogram has at most this many buckets.
 RESOLUTION: Final = 1000
@@ -51,6 +51,7 @@ def from_sample(data: object) -> dict[str, object]:
     size = nulls + sum(entry["rows"] for entry in entries)
     if total > INT64_MAX or size > INT64_MAX:
         _fail("invalid_rows", f"rows_estimate and the sample size must be at most {INT64_MAX}")
+    codec = codec.for_values(entry["value"] for entry in entries)
     values, special_rows = _values(codec, entries)
 
     def scale(count: int) -> int:
@@ -71,8 +72,7 @@ def from_sample(data: object) -> dict[str, object]:
         rows = max(0, total - null_rows - sum(mcv_rows) - unestimated)
         histogram = {"bounds": [codec.text(bound) for bound in _bounds(rest)], "rows": rows}
     result: dict[str, object] = {"column": fields["column"], "type": fields["type"]}
-    if "scale" in fields:
-        result["scale"] = fields["scale"]
+    result.update({key: fields[key] for key in _OPTIONAL if key in fields})
     result.update(
         partitions=fields["partitions"],
         null_rows=null_rows,
@@ -106,7 +106,7 @@ def _values(codec: Codec, entries: list[dict[str, Any]]) -> tuple[list[tuple[int
             continue
         ordinal = codec.parse(text)
         if ordinal in ordinary:
-            shown = codec.text(ordinal)
+            shown = codec.shown(ordinal)
             _fail("duplicate_value", f"{shown} appears more than once in sample_values")
         ordinary[ordinal] = rows
     return sorted(ordinary.items()), special_rows
@@ -152,6 +152,8 @@ def _shape(data: object) -> dict[str, Any]:
         _fail("invalid_input", f"the sample has unknown fields: {', '.join(unknown)}")
     if not isinstance(data["type"], str):
         _fail("invalid_input", "type must be a JSON string")
+    if not isinstance(data.get("collate", ""), str):
+        _fail("invalid_input", "collate must be a JSON string")
     for key in ("scale", "rows_estimate", "sample_null_rows"):
         if key in data and not _is_integer(data[key]):
             _fail("invalid_input", f"{key} must be a JSON integer")

@@ -1,0 +1,74 @@
+{
+  "description": "Texts that differ only in their last character. Their positions 0 to 3 are their ordinals, so a long shared prefix does not make them equal. Three buckets of 100 rows; the targets 100 and 200 are met exactly at the inner bounds. Skew score (2 * 100 * 3 * 1000 + 300) / 600 = 1000.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 3,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "https://example.com/orders/000123",
+        "https://example.com/orders/000124",
+        "https://example.com/orders/000125",
+        "https://example.com/orders/000126"
+      ],
+      "rows": 300
+    }
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 3,
+    "planned_partitions": 3,
+    "rows": {
+      "total": 300,
+      "null": 0,
+      "non_null": 300
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "https://example.com/orders/000124"
+        },
+        "sql": "\"ref\" < 'https://example.com/orders/000124'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "https://example.com/orders/000124"
+        },
+        "upper": {
+          "op": "<",
+          "value": "https://example.com/orders/000125"
+        },
+        "sql": "\"ref\" >= 'https://example.com/orders/000124' AND \"ref\" < 'https://example.com/orders/000125'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "https://example.com/orders/000125"
+        },
+        "upper": null,
+        "sql": "\"ref\" >= 'https://example.com/orders/000125'",
+        "estimated_rows": 100
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

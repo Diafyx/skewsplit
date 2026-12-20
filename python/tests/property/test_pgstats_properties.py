@@ -190,7 +190,7 @@ FIELD = st.none() | TEXT | st.integers(-5, 5) | st.lists(TEXT, max_size=2)
     st.fixed_dictionaries(
         {
             "column": st.sampled_from(["c", ""]),
-            "type": st.sampled_from(["int4", "date", "numeric", "text"]),
+            "type": st.sampled_from(["int4", "date", "numeric", "text", "jsonb"]),
             "partitions": st.integers(0, 3),
             "reltuples": st.lists(TEXT, max_size=2) | FIELD,
             "null_frac": TEXT | FIELD,

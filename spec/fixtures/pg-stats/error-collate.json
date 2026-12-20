@@ -1,0 +1,23 @@
+{
+  "description": "Section 13 is only for a text column that sorts by bytes, so its input has no collate.",
+  "input": {
+    "column": "city",
+    "type": "text",
+    "partitions": 4,
+    "reltuples": [
+      "1000"
+    ],
+    "null_frac": "0.1",
+    "most_common_vals": null,
+    "most_common_freqs": null,
+    "histogram_bounds": null,
+    "modified_since_analyze": 0,
+    "collate": "C"
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "invalid_input"
+    }
+  }
+}

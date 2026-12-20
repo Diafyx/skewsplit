@@ -63,6 +63,7 @@ TYPES = (
     "uuid",
     "float4",
     "float8",
+    "text",
 )
 # Names that need quoting, and the first and last character of the ranges
 # that Python's repr escapes.
@@ -123,6 +124,11 @@ def expected(data: object, result: Callable[[object], object]) -> object:
 # answer for those depends on its Unicode version, and the crate calls them
 # printable, so its messages and snippets would differ by design.
 text = st.text(st.characters(exclude_categories=("Cn", "Cs")), max_size=12)
+# Values of a text column: many from a few characters, so that they share
+# prefixes and hold quotes and backslashes.
+text_values = st.text(alphabet="ab'\"\\E\n,{} ", max_size=6) | text.filter(
+    lambda value: "\0" not in value
+)
 # Any JSON value, for the fields that get one at random.
 json_values = st.recursive(
     st.none() | st.booleans() | st.integers() | st.floats() | text,
@@ -164,13 +170,23 @@ partition_counts = st.integers(1, 12) | st.integers(1, 10000)
 
 def column_and_type(draw: st.DrawFn) -> tuple[dict[str, Any], Codec]:
     """The column, type and scale of an input of section 1, 13 or 14, and the type's codec."""
-    type_name = draw(st.sampled_from(TYPES))
+    # text weighs three times as much as another type: its values are free-form.
+    type_name = draw(st.sampled_from((*TYPES, "text", "text")))
     scales = st.integers(0, 3) | st.sampled_from([18, 1000])
     scale = draw(scales) if type_name == "numeric" else None
     data: dict[str, Any] = {"column": draw(columns), "type": type_name}
     if scale is not None:
         data["scale"] = scale
-    return data, codec_for(type_name, scale)
+    codec = codec_for(type_name, scale)
+    if type_name == "text":
+        codec = codec.for_values(draw(st.sets(text_values, min_size=12, max_size=40)))
+    return data, codec
+
+
+def _maybe_collate(draw: st.DrawFn, data: dict[str, Any]) -> None:
+    """Let the predicates of a text column compare with COLLATE "C", in half of the inputs."""
+    if data["type"] == "text" and draw(st.booleans()):
+        data["collate"] = "C"
 
 
 def window(draw: st.DrawFn, codec: Codec, min_size: int = 0, max_size: int = 12) -> list[int]:
@@ -189,6 +205,7 @@ def window(draw: st.DrawFn, codec: Codec, min_size: int = 0, max_size: int = 12)
 def valid_inputs(draw: st.DrawFn) -> dict[str, Any]:
     """A valid input, with values in a window of the type that may reach its limits."""
     data, codec = column_and_type(draw)
+    _maybe_collate(draw, data)
     pool = window(draw, codec)
     bounds = sorted(draw(st.lists(st.sampled_from(pool), min_size=2, max_size=10))) if pool else []
     if len(bounds) < 2 or draw(st.booleans()):
@@ -312,7 +329,11 @@ def _duplicate_value(draw: st.DrawFn, data: dict[str, Any]) -> None:
 
 
 def _odd_type(draw: st.DrawFn, data: dict[str, Any]) -> None:
-    data["type"] = draw(st.sampled_from([*TYPES, "text", "INT4", "real"]) | text)
+    data["type"] = draw(st.sampled_from([*TYPES, "varchar", "INT4", "real"]) | text)
+
+
+def _odd_collate(draw: st.DrawFn, data: dict[str, Any]) -> None:
+    data["collate"] = draw(st.sampled_from(["C", "c", "POSIX", "", None, True]) | json_values)
 
 
 def _unknown_field(draw: st.DrawFn, data: dict[str, Any]) -> None:
@@ -329,6 +350,7 @@ BREAKS: tuple[Callable[[st.DrawFn, dict[str, Any]], None], ...] = (
     _odd_rows,
     _duplicate_value,
     _odd_type,
+    _odd_collate,
     _odd_histogram,
     _break_field,
     _unknown_field,
@@ -354,7 +376,9 @@ def array_text(draw: st.DrawFn, items: list[str]) -> str:
     """Write the items as PostgreSQL array text (spec section 12), quoting some of them."""
 
     def element(item: str) -> str:
-        needs_quotes = not item or item.upper() == "NULL" or any(c in item for c in ' ,{}"\\')
+        needs_quotes = (
+            not item or item.upper() == "NULL" or any(c in item for c in ' ,{}"\\\t\n\r\v\f')
+        )
         if needs_quotes or draw(st.booleans()):
             return '"' + item.replace("\\", "\\\\").replace('"', '\\"') + '"'
         return item
@@ -401,6 +425,7 @@ def valid_pg_stats(draw: st.DrawFn) -> dict[str, Any]:
 def valid_samples(draw: st.DrawFn) -> dict[str, Any]:
     """A valid sample of section 14, with special values for the types that have them."""
     data, codec = column_and_type(draw)
+    _maybe_collate(draw, data)
     data["partitions"] = draw(partition_counts)
     data["rows_estimate"] = draw(st.integers(0, 10**12) | st.sampled_from([0, 2**63 - 1]))
     data["sample_null_rows"] = draw(st.integers(0, 100) | st.integers(0, 10**6))
@@ -476,6 +501,7 @@ PG_STATS_BREAKS: tuple[Callable[[st.DrawFn, dict[str, Any]], None], ...] = (
     _odd_array_element,
     _odd_reltuples,
     _odd_type,
+    _odd_collate,
     _break_field,
     _unknown_field,
 )
@@ -483,6 +509,7 @@ SAMPLE_BREAKS: tuple[Callable[[st.DrawFn, dict[str, Any]], None], ...] = (
     _odd_numbers("partitions", "rows_estimate", "sample_null_rows", "scale"),
     _odd_sample_values,
     _odd_type,
+    _odd_collate,
     _break_field,
     _unknown_field,
 )

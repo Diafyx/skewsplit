@@ -452,6 +452,10 @@ fn a_malformed_sample_is_invalid_input() {
         ),
         (sample(&[], &[("type", "4")]), "type must be a JSON string"),
         (
+            sample(&[], &[("collate", "1")]),
+            "collate must be a JSON string",
+        ),
+        (
             sample(&[], &[("scale", r#""2""#)]),
             "scale must be a JSON integer",
         ),
@@ -588,7 +592,7 @@ fn values_and_results_are_checked_as_in_section_9() {
             ErrorCode::ValueOutOfRange,
         ),
         (
-            sample(&[], &[("type", r#""text""#)]),
+            sample(&[], &[("type", r#""jsonb""#)]),
             ErrorCode::UnsupportedType,
         ),
         (

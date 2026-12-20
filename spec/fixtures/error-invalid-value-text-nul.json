@@ -1,0 +1,22 @@
+{
+  "description": "PostgreSQL's text cannot hold U+0000.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "a\u0000b",
+        "rows": 5
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

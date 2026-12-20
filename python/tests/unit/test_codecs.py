@@ -394,12 +394,13 @@ def test_messages_shorten_long_values() -> None:
 @pytest.mark.parametrize(
     ("type_name", "scale", "message"),
     [
-        ("text", None, "type 'text' is not supported"),
+        ("jsonb", None, "type 'jsonb' is not supported"),
         ("numeric", None, "needs its declared scale"),
         ("numeric", -1, "outside 0 to 1000"),
         ("numeric", 1001, "outside 0 to 1000"),
         ("int4", 0, "only for numeric"),
         ("date", 2, "only for numeric"),
+        ("text", 2, "only for numeric"),
     ],
 )
 def test_codec_for_rejects_unsupported_types(
@@ -408,6 +409,75 @@ def test_codec_for_rejects_unsupported_types(
     with pytest.raises(SpecError, match=message) as caught:
         codec_for(type_name, scale)
     assert caught.value.code == "unsupported_type"
+
+
+def test_a_text_ordinal_is_its_position_in_byte_order() -> None:
+    # U+FF5A is below U+1F600, though not in UTF-16; "b" is below "bc".
+    ordered = ["", "B", "b", "bc", "\u00e9", "\uff5a", "\U0001f600"]
+    codec = codec_for("text", None).for_values([*reversed(ordered), "b"])
+    assert (codec.min_ordinal, codec.max_ordinal) == (0, 6)
+    assert [codec.parse(text) for text in ordered] == list(range(7))
+    assert [codec.text(ordinal) for ordinal in range(7)] == ordered
+    assert sorted(ordered, key=str.encode) == ordered
+
+
+def test_a_text_codec_without_values_has_no_ordinals() -> None:
+    codec = codec_for("text", None)
+    assert (codec.min_ordinal, codec.max_ordinal) == (0, -1)
+    assert codec.canonical("a") == "a"
+
+
+def test_a_codec_of_another_type_does_not_read_the_values() -> None:
+    codec = codec_for("int4", None)
+    assert codec.for_values(["x"]) is codec
+
+
+def test_a_text_outside_the_input_is_out_of_range() -> None:
+    codec = codec_for("text", None).for_values(["a", "b"])
+    for find, what in (
+        (lambda: codec.parse("aa"), "'aa'"),
+        (lambda: codec.text(2), "ordinal 2"),
+        (lambda: codec.text(-1), "ordinal -1"),
+    ):
+        with pytest.raises(SpecError) as caught:
+            find()
+        assert caught.value.code == "value_out_of_range"
+        assert caught.value.message == f"{what} is not among the 2 distinct texts of the input"
+
+
+# An unpaired surrogate is no character: the crate refuses such JSON as a whole.
+@pytest.mark.parametrize("text", ["\0", "a\0 bc", chr(0xD800), "a" + chr(0xDFFF)])
+def test_text_without_a_form_in_utf8_is_invalid(text: str) -> None:
+    codec = codec_for("text", None)
+    for read in (codec.parse, codec.canonical, lambda text: codec.for_values(["a", text])):
+        with pytest.raises(SpecError) as caught:
+            read(text)
+        assert caught.value.code == "invalid_value"
+        assert caught.value.message == (
+            f"{text!r} is not a valid text value: expected text without U+0000 or an unpaired"
+            " surrogate"
+        )
+
+
+@pytest.mark.parametrize(
+    ("text", "literal"),
+    [
+        ("", "''"),
+        ("ORD-000123", "'ORD-000123'"),
+        ("it's", "'it''s'"),
+        ("a\\b", r"E'a\\b'"),
+        ("\\", r"E'\\'"),
+        ("\\'; --", r"E'\\''; --'"),
+        ("new\nline", "'new\nline'"),
+    ],
+)
+def test_text_literals(text: str, literal: str) -> None:
+    assert codec_for("text", None).for_values([text]).literal(0) == literal
+
+
+def test_messages_quote_and_shorten_a_text() -> None:
+    codec = codec_for("text", None).for_values(["a\nb", "x" * 50])
+    assert [codec.shown(0), codec.shown(1)] == [r"'a\nb'", "'" + "x" * 40 + "'..."]
 
 
 def test_numeric_scale_limits_are_supported() -> None:
@@ -436,7 +506,7 @@ def input_values(inp: dict[str, Any]) -> list[str]:
 def test_every_plan_fixture_value_round_trips() -> None:
     for fixture in fixture_files("plan"):
         inp, plan = fixture["input"], fixture["expected"]
-        codec = codec_for(inp["type"], inp.get("scale"))
+        codec = codec_for(inp["type"], inp.get("scale")).for_values(input_values(inp))
         for text in input_values(inp):
             ordinal = codec.parse(text)
             assert codec.parse(codec.text(ordinal)) == ordinal

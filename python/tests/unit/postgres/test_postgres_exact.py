@@ -92,7 +92,22 @@ COLUMN = Column(
     scale=None,
     relid=16384,
 )
-FIND_COLUMN_ROW = (16384, "r", "sales", "Orders", QUALIFIED, False, 23, -1, "integer", True)
+FIND_COLUMN_ROW = (
+    16384,
+    "r",
+    "sales",
+    "Orders",
+    QUALIFIED,
+    False,
+    23,
+    -1,
+    "integer",
+    True,
+    "UTF8",
+    None,
+    None,
+    None,
+)
 FROM = 'FROM (SELECT "id" AS v FROM sales."Orders") AS s'
 # 25010 rows: 5 NULL, 20000 at 7, 5001 at 42, and 1, 5, 5 and 9 (spec section 15).
 COUNTS = (25010, 25005, 25005)
@@ -375,3 +390,24 @@ def test_the_module_reads_its_resolution_when_called(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(exact, "RESOLUTION", 3)
     assert least_common_rows(10) == 4
     assert len(bound_fractions(100)) == 4
+
+
+# A text column whose collation does not sort by bytes
+
+TEXT_ROW = (
+    *(16384, "r", "sales", "Orders", QUALIFIED, False, 25, -1, "text", True),
+    *("UTF8", "c", "en_US.utf8", None),
+)
+
+
+@pytest.mark.parametrize(("indexed", "codes"), [(True, []), (False, ["collation_index_missing"])])
+def test_a_text_column_is_read_in_byte_order(*, indexed: bool, codes: list[str]) -> None:
+    results = (TEXT_ROW, None, (10, 9, 9), [("B", 4), ("b", 5)], (indexed,))
+    fake = FakeConnection(*results)
+    data = exact_distribution(conn_of(fake), QUALIFIED, "id")
+    for query, _ in fake.queries[2:4]:
+        assert 'FROM (SELECT "id" COLLATE "C" AS v FROM sales."Orders") AS s' in query
+    assert (data["type"], data["collate"]) == ("text", "C")
+    source: dict[str, Any] = data["source"]  # type: ignore[assignment]
+    assert [warning["code"] for warning in source["warnings"]] == codes
+    assert fake.results == []

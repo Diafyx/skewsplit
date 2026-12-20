@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import psycopg
@@ -21,6 +22,8 @@ from skewsplit.postgres.catalog import (
     TableFacts,
     column_type,
     find_column,
+    index_warnings,
+    sorts_by_bytes,
     table_facts,
 )
 
@@ -89,6 +92,8 @@ def catalog_row(  # noqa: PLR0913 -- one keyword per column of the query
     sql_type: str = "integer",
     can_read: bool | None = True,
     rls_active: bool = False,
+    encoding: str = "UTF8",
+    collation: tuple[str | None, str | None, str | None] = (None, None, None),
 ) -> tuple[object, ...]:
     return (
         16384,
@@ -101,6 +106,8 @@ def catalog_row(  # noqa: PLR0913 -- one keyword per column of the query
         typmod,
         sql_type,
         can_read,
+        encoding,
+        *collation,
     )
 
 
@@ -131,7 +138,12 @@ def error_of(*results: object, table: str = 'sales."Orders"', column: str = "id"
         (1700, numeric_typmod(5, -2), ("numeric", 0)),
         (1700, numeric_typmod(1000, -1000), ("numeric", 0)),
         (1700, -1, None),
-        (25, -1, None),
+        (25, -1, ("text", None)),
+        (1043, -1, ("text", None)),
+        (1043, 24, ("text", None)),
+        # char(n) ignores trailing spaces, and name has its own comparison.
+        (1042, 7, None),
+        (19, -1, None),
         (16, -1, None),
         (1007, -1, None),
     ],
@@ -240,7 +252,7 @@ def test_a_missing_column() -> None:
 
 
 @pytest.mark.parametrize(
-    ("type_oid", "typmod", "sql_type"), [(25, -1, "text"), (1700, -1, "numeric")]
+    ("type_oid", "typmod", "sql_type"), [(16, -1, "boolean"), (1700, -1, "numeric")]
 )
 def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
     error = error_of(catalog_row(type_oid=type_oid, typmod=typmod, sql_type=sql_type))
@@ -248,17 +260,16 @@ def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
     assert error.message == (
         f"column 'id' of sales.\"Orders\" is {sql_type}; skewsplit splits smallint, integer,"
         " bigint, real, double precision, numeric with a declared scale, date, timestamp,"
-        " timestamp with time zone and uuid"
+        " timestamp with time zone, uuid, and text and character varying in a UTF-8 database"
     )
 
 
 @pytest.mark.parametrize(
     ("type_oid", "typmod", "sql_type", "expected"),
     [
-        (25, -1, "text", ("text", None)),
         (16, -1, "boolean", ("boolean", None)),
         (2950, -1, "uuid", ("uuid", None)),
-        (1043, 24, "character varying(20)", ("character varying(20)", None)),
+        (1042, 24, "character(20)", ("character(20)", None)),
         (1700, -1, "numeric", ("numeric", None)),
         # A type the planner can split keeps its spec name and scale.
         (1700, numeric_typmod(10, 2), "numeric(10,2)", ("numeric", 2)),
@@ -274,7 +285,7 @@ def test_any_type_is_found_for_hash_predicates(
 
 
 def test_any_type_still_checks_the_role() -> None:
-    _, conn = connect(catalog_row(type_oid=25, sql_type="text", can_read=False))
+    _, conn = connect(catalog_row(type_oid=16, sql_type="boolean", can_read=False))
     with pytest.raises(CatalogError) as raised:
         find_column(conn, 'sales."Orders"', "id", any_type=True)
     assert raised.value.code == "permission_denied"
@@ -296,6 +307,77 @@ def test_row_level_security_hides_the_statistics() -> None:
         'row-level security applies to the current role on sales."Orders",'
         " so pg_stats hides its statistics"
     )
+
+
+# Text columns and their order
+
+
+@pytest.mark.parametrize(
+    ("provider", "locale", "expected"),
+    [
+        ("c", "C", True),
+        ("c", "POSIX", True),
+        ("c", "C.UTF-8", True),
+        ("c", "C.utf8", True),
+        ("c", "C.UTF8", True),
+        ("b", "C", True),
+        ("b", "C.UTF-8", True),
+        ("c", "en_US.utf8", False),
+        ("c", "en_US", False),
+        ("c", "C.ISO-8859-1", False),
+        ("c", "POSIX.UTF-8", False),
+        ("c", "", False),
+        ("b", "PG_UNICODE_FAST", False),
+        # No ICU locale sorts by bytes, whatever its name.
+        ("i", "C", False),
+        ("i", "en-US", False),
+    ],
+)
+def test_which_collations_sort_by_bytes(provider: str, locale: str, *, expected: bool) -> None:
+    assert sorts_by_bytes(provider, locale) is expected
+
+
+@pytest.mark.parametrize(
+    ("order", "collation"),
+    [
+        (("c", "C", "C"), None),
+        (("b", "C.UTF-8", "pg_c_utf8"), None),
+        (("i", "en", "en-x-icu"), "en-x-icu"),
+        # The database's default collation has no name of its own: its locale names it.
+        (("c", "C.UTF-8", None), None),
+        (("c", "en_US.utf8", None), "en_US.utf8"),
+    ],
+)
+@pytest.mark.parametrize("type_oid", [25, 1043])
+def test_a_text_column_keeps_a_collation_that_does_not_sort_by_bytes(
+    type_oid: int, order: tuple[str, str, str | None], collation: str | None
+) -> None:
+    _, conn = connect(catalog_row(type_oid=type_oid, sql_type="text", collation=order))
+    found = find_column(conn, 'sales."Orders"', "id")
+    assert (found.type_name, found.splittable, found.collation) == ("text", True, collation)
+
+
+def test_text_in_another_encoding_is_for_hash_predicates_only() -> None:
+    row = catalog_row(
+        type_oid=1043,
+        sql_type="character varying(20)",
+        encoding="LATIN1",
+        collation=("c", "en_US", None),
+    )
+    error = error_of(row)
+    assert error.code == "unsupported_type"
+    assert "is character varying(20); skewsplit splits" in error.message
+    found = find_column(connect(row)[1], "t", "id", any_type=True)
+    assert (found.type_name, found.splittable, found.collation) == (
+        "character varying(20)",
+        False,
+        None,
+    )
+
+
+def test_a_number_can_be_split_in_any_encoding() -> None:
+    found = find_column(connect(catalog_row(encoding="LATIN1"))[1], "t", "id")
+    assert (found.type_name, found.splittable) == ("int4", True)
 
 
 COLUMN = Column(
@@ -333,3 +415,43 @@ def test_table_facts_of_a_dropped_table() -> None:
     with pytest.raises(CatalogError, match=r'^sales\."Orders" no longer exists$') as caught:
         table_facts(conn, COLUMN)
     assert caught.value.code == "table_not_found"
+
+
+COLLATED = replace(COLUMN, name='a "b"', type_name="text", collation="en_US.utf8")
+
+
+def test_the_column_as_sql_and_as_input() -> None:
+    assert COLUMN.expression.as_string(None) == '"id"'
+    assert COLUMN.input_fields() == {"column": "id", "type": "int4"}
+    assert COLLATED.expression.as_string(None) == '"a ""b""" COLLATE "C"'
+    assert COLLATED.input_fields() == {"column": 'a "b"', "type": "text", "collate": "C"}
+    scaled = replace(COLUMN, type_name="numeric", scale=0)
+    assert scaled.input_fields() == {"column": "id", "type": "numeric", "scale": 0}
+
+
+def test_a_column_without_an_index_in_byte_order_warns() -> None:
+    fake, conn = connect((False,))
+    assert index_warnings(conn, COLLATED) == [
+        {
+            "code": "collation_index_missing",
+            "message": (
+                'the predicates compare in byte order, and no index of sales."Orders" is in'
+                " that order, so each partition reads the whole table; create one with"
+                ' CREATE INDEX ON sales."Orders" ("a ""b""" COLLATE "C")'
+            ),
+        }
+    ]
+    [(query, params)] = fake.queries
+    assert "pg_index" in query
+    assert params == {"relid": 16384, "column": 'a "b"'}
+
+
+def test_an_index_in_byte_order_does_not_warn() -> None:
+    _, conn = connect((True,))
+    assert index_warnings(conn, COLLATED) == []
+
+
+def test_a_column_that_sorts_by_bytes_needs_no_other_index() -> None:
+    fake, conn = connect()
+    assert index_warnings(conn, replace(COLLATED, collation=None)) == []
+    assert fake.queries == []

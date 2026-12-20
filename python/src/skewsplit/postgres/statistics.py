@@ -102,9 +102,7 @@ class Statistics:
 
     def conversion_input(self, partitions: int) -> dict[str, object]:
         """Return the conversion input of spec section 13."""
-        data: dict[str, object] = {"column": self.column.name, "type": self.column.type_name}
-        if self.column.scale is not None:
-            data["scale"] = self.column.scale
+        data: dict[str, object] = self.column.input_fields()
         data.update(
             partitions=partitions,
             reltuples=list(self.reltuples),
@@ -209,8 +207,16 @@ def read_statistics(
 
     Raises:
         CatalogError: ``statistics_missing`` if ``ANALYZE`` has to run first,
-            or ``table_not_found`` if the table was dropped.
+            ``collation_not_bytes`` if the statistics are in the order of
+            another collation, or ``table_not_found`` if the table was dropped.
     """
+    if column.collation is not None:
+        _fail(
+            "collation_not_bytes",
+            f"the collation of column {column.name!r} of {column.qualified},"
+            f" {column.collation}, does not sort by bytes, so its statistics are in another"
+            " order than the ranges; plan with strategy sample, exact or auto",
+        )
     with conn.transaction(force_rollback=True), conn.cursor(row_factory=tuple_row) as cursor:
         cursor.execute(_SETTINGS)
         set_timeout(cursor, statement_timeout_ms)

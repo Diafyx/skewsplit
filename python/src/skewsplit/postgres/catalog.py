@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal, NoReturn
 
 import psycopg
+from psycopg import sql
 from psycopg.rows import tuple_row
 
 if TYPE_CHECKING:
@@ -21,6 +22,7 @@ CatalogErrorCode = Literal[
     "not_a_table",
     "column_not_found",
     "unsupported_type",
+    "collation_not_bytes",
     "permission_denied",
     "statistics_missing",
 ]
@@ -37,10 +39,13 @@ _TYPES: Final = {
     2950: "uuid",
     700: "float4",
     701: "float8",
+    25: "text",
+    1043: "text",  # varchar, with or without a length
 }
 _SUPPORTED: Final = (
     "smallint, integer, bigint, real, double precision, numeric with a declared scale,"
-    " date, timestamp, timestamp with time zone and uuid"
+    " date, timestamp, timestamp with time zone, uuid, and text and character varying in a"
+    " UTF-8 database"
 )
 # pg_stats has rows for these kinds of relation only.
 _TABLE_KINDS: Final = frozenset("rpmf")
@@ -63,16 +68,31 @@ _SCALE_SIGN: Final = 0x400
 _BAD_NAME: Final = frozenset({"42602", "42601", "0A000"})
 _INSUFFICIENT_PRIVILEGE: Final = "42501"
 
+# The last four columns describe the order of a text column: the database's
+# encoding, then the provider, the locale and the name of the column's
+# collation. A column in the default collation has the database's provider and
+# locale, and no name. PostgreSQL 17 renamed the columns that hold an ICU
+# locale, so to_jsonb reads whichever name the server has.
 _FIND_COLUMN: Final = """
 SELECT c.oid, c.relkind::text, n.nspname, c.relname,
        quote_ident(n.nspname) || '.' || quote_ident(c.relname),
        c.relrowsecurity AND row_security_active(c.oid),
        a.atttypid, a.atttypmod, format_type(a.atttypid, a.atttypmod),
-       has_column_privilege(c.oid, a.attnum, 'SELECT')
+       has_column_privilege(c.oid, a.attnum, 'SELECT'),
+       pg_catalog.pg_encoding_to_char(d.encoding),
+       CASE co.collprovider WHEN 'd' THEN d.datlocprovider ELSE co.collprovider END::text,
+       CASE WHEN co.collprovider = 'd' AND d.datlocprovider = 'c' THEN d.datcollate
+            WHEN co.collprovider = 'd' THEN
+              COALESCE(to_jsonb(d) ->> 'datlocale', to_jsonb(d) ->> 'daticulocale')
+            WHEN co.collprovider = 'c' THEN co.collcollate
+            ELSE COALESCE(to_jsonb(co) ->> 'colllocale', to_jsonb(co) ->> 'colliculocale') END,
+       CASE WHEN co.collprovider <> 'd' THEN co.collname END
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_database d ON d.datname = pg_catalog.current_database()
 LEFT JOIN pg_catalog.pg_attribute a
   ON a.attrelid = c.oid AND a.attname = %(column)s AND a.attnum > 0 AND NOT a.attisdropped
+LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
 WHERE c.oid = pg_catalog.to_regclass(%(table)s)
 """
 
@@ -81,6 +101,24 @@ SELECT c.reltuples, GREATEST(s.last_analyze, s.last_autoanalyze), s.n_mod_since_
 FROM pg_catalog.pg_class c
 LEFT JOIN pg_catalog.pg_stat_all_tables s ON s.relid = c.oid
 WHERE c.oid = %(relid)s::oid
+"""
+
+# Whether an index can serve comparisons of the column with COLLATE "C": a
+# valid B-tree index of the whole table whose first column is this one in
+# exactly that collation. An index in another collation cannot, even one that
+# sorts the same way, and nor can text_pattern_ops, which has other operators.
+_BYTE_ORDER_INDEX: Final = """
+SELECT EXISTS (
+  SELECT FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+  JOIN pg_catalog.pg_opclass o ON o.oid = i.indclass[0]
+  JOIN pg_catalog.pg_opfamily f ON f.oid = o.opcfamily
+  JOIN pg_catalog.pg_am m ON m.oid = f.opfmethod
+  WHERE i.indrelid = %(relid)s::oid AND a.attname = %(column)s
+    AND i.indisvalid AND i.indpred IS NULL
+    AND m.amname = 'btree' AND f.opfname = 'text_ops'
+    AND i.indcollation[0] = 'pg_catalog."C"'::regcollation
+)
 """
 
 
@@ -114,6 +152,10 @@ class Column:
         relid: The table's OID.
         splittable: Whether ranges can split the column's type (spec section
             2). Only ``find_column(..., any_type=True)`` finds one that cannot.
+        collation: For a ``text`` column that does not sort by bytes (spec
+            section 2), the name of its collation, or the locale of the
+            database's default; otherwise ``None``. Ranges then compare the
+            column with ``COLLATE "C"``.
     """
 
     schema: str
@@ -124,6 +166,22 @@ class Column:
     scale: int | None
     relid: int
     splittable: bool = True
+    collation: str | None = None
+
+    @property
+    def expression(self) -> sql.Composable:
+        """The column as SQL, in the order the planner splits it."""
+        name = sql.Identifier(self.name)
+        return name if self.collation is None else sql.SQL('{} COLLATE "C"').format(name)
+
+    def input_fields(self) -> dict[str, object]:
+        """Return the fields of spec section 1 that describe the column."""
+        fields: dict[str, object] = {"column": self.name, "type": self.type_name}
+        if self.scale is not None:
+            fields["scale"] = self.scale
+        if self.collation is not None:
+            fields["collate"] = "C"
+        return fields
 
 
 @dataclass(frozen=True)
@@ -159,7 +217,7 @@ def find_column(
             ``partitionColumn``.
         any_type: Accept a column of any type, for hash predicates (spec
             section 16). A type the planner cannot split then keeps the
-            database's name for it, such as ``text``, and no scale.
+            database's name for it, such as ``boolean``, and no scale.
 
     Raises:
         CatalogError: If the table or column does not exist, the column's
@@ -167,7 +225,8 @@ def find_column(
             current role.
     """
     row = _look_up(conn, table, column)
-    relid, kind, schema, relname, qualified, rls_active, type_oid, typmod, sql_type, can_read = row
+    relid, kind, schema, relname, qualified, rls_active, type_oid, typmod, sql_type = row[:9]
+    can_read, encoding, provider, locale, collation = row[9:]
     if kind not in _TABLE_KINDS:
         _fail(
             "not_a_table",
@@ -177,6 +236,10 @@ def find_column(
     if type_oid is None:
         _fail("column_not_found", f"{qualified} has no column {column!r}")
     spec_type = column_type(type_oid, typmod)
+    is_text = spec_type == ("text", None)
+    if is_text and encoding != "UTF8":
+        # In another encoding, the order of the bytes is not that of the code points.
+        spec_type = None
     splittable = spec_type is not None
     if spec_type is None and any_type:
         spec_type = (sql_type, None)
@@ -198,6 +261,7 @@ def find_column(
             " so pg_stats hides its statistics",
         )
     type_name, scale = spec_type
+    by_bytes = not (is_text and splittable) or sorts_by_bytes(provider, locale)
     return Column(
         schema=schema,
         table=relname,
@@ -207,7 +271,49 @@ def find_column(
         scale=scale,
         relid=relid,
         splittable=splittable,
+        collation=None if by_bytes else collation or locale,
     )
+
+
+def sorts_by_bytes(provider: str, locale: str) -> bool:
+    """Whether a collation sorts UTF-8 text by its bytes (spec section 2).
+
+    Args:
+        provider: ``pg_collation.collprovider``: ``c`` for libc, ``b`` for
+            PostgreSQL's own and ``i`` for ICU, whose locales never do.
+        locale: The collation's locale. libc spells the encoding in several
+            ways, such as ``C.UTF-8`` and ``C.utf8``.
+    """
+    if provider not in {"b", "c"}:
+        return False
+    name, _, encoding = locale.partition(".")
+    if not encoding:
+        return name in {"C", "POSIX"}
+    return name == "C" and encoding.lower().replace("-", "") == "utf8"
+
+
+def index_warnings(conn: psycopg.Connection[Any], column: Column) -> list[dict[str, object]]:
+    """Warn when no index can serve the ranges of a column that does not sort by bytes.
+
+    Its predicates compare in the collation ``C``, so the column's own index
+    cannot serve them. Any other column gives no warning and runs no query.
+    """
+    if column.collation is None:
+        return []
+    row = _fetch(conn, _BYTE_ORDER_INDEX, {"relid": column.relid, "column": column.name})
+    if row == (True,):
+        return []
+    indexed = column.expression.as_string(None)
+    return [
+        {
+            "code": "collation_index_missing",
+            "message": (
+                f"the predicates compare in byte order, and no index of {column.qualified} is"
+                " in that order, so each partition reads the whole table; create one with"
+                f" CREATE INDEX ON {column.qualified} ({indexed})"
+            ),
+        }
+    ]
 
 
 def table_facts(conn: psycopg.Connection[Any], column: Column) -> TableFacts:

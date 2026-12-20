@@ -16,7 +16,7 @@ from psycopg.rows import tuple_row
 
 from skewsplit.core.inputs import parse_input
 from skewsplit.core.planner import plan
-from skewsplit.postgres.catalog import find_column
+from skewsplit.postgres.catalog import find_column, index_warnings
 from skewsplit.postgres.connection import (
     check_timeout,
     connection,
@@ -102,9 +102,7 @@ class Quantiles:
         Raises:
             SpecError: If a value is not a valid input.
         """
-        data: dict[str, object] = {"column": self.column.name, "type": self.column.type_name}
-        if self.column.scale is not None:
-            data["scale"] = self.column.scale
+        data: dict[str, object] = self.column.input_fields()
         histogram = {"bounds": list(self.bounds), "rows": self.histogram_rows}
         source: dict[str, object] = {
             "statistics": "exact",
@@ -186,7 +184,7 @@ def read_quantiles(
     check_timeout(statement_timeout_ms)
     names = {
         "where": where_clause(where),
-        "column": sql.Identifier(column.name),
+        "column": column.expression,
         # find_column quoted the name with quote_ident.
         "table": sql.SQL(column.qualified),
         "ordinary": sql.SQL(_ORDINARY.get(column.type_name, _NOT_NULL)),
@@ -249,7 +247,11 @@ def exact_distribution(
         quantiles = read_quantiles(
             conn, found, statement_timeout_ms=statement_timeout_ms, where=where
         )
-    return quantiles.distribution()
+        missing = index_warnings(conn, found)
+    data = quantiles.distribution()
+    source = cast("JSON", data["source"])
+    warnings = [*cast("list[object]", source["warnings"]), *missing]
+    return {**data, "source": {**source, "warnings": warnings}}
 
 
 def plan_from_exact(  # noqa: PLR0913 -- the keyword-only options are the CLI's flags

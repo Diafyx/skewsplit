@@ -65,7 +65,22 @@ class FakeConnection:
 
 
 QUALIFIED = 'sales."Orders"'
-FIND_COLUMN_ROW = (16384, "r", "sales", "Orders", QUALIFIED, False, 23, -1, "integer", True)
+FIND_COLUMN_ROW = (
+    16384,
+    "r",
+    "sales",
+    "Orders",
+    QUALIFIED,
+    False,
+    23,
+    -1,
+    "integer",
+    True,
+    "UTF8",
+    None,
+    None,
+    None,
+)
 PREDICATES = ['"id" IS NULL', '"id" < 42', '"id" >= 42 -- the rest']
 
 
@@ -88,7 +103,22 @@ def run(
 
 def test_a_column_of_any_type_is_verified() -> None:
     # Hash predicates (spec section 16) split columns the planner cannot range-split.
-    text_row = (16384, "r", "sales", "Orders", QUALIFIED, False, 25, -1, "text", True)
+    text_row = (
+        16384,
+        "r",
+        "sales",
+        "Orders",
+        QUALIFIED,
+        False,
+        16,
+        -1,
+        "boolean",
+        True,
+        "UTF8",
+        None,
+        None,
+        None,
+    )
     hashed = '((pg_catalog.hashtextextended("id"::text, 0) % 2) + 2) % 2 = 0'
     fake = FakeConnection(text_row, None, (10, 0, 0))
     conn = cast("psycopg.Connection[Any]", fake)

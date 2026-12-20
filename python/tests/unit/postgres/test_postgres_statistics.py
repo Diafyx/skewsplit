@@ -7,6 +7,7 @@ tests/integration; these tests cover how their results are read.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -82,7 +83,22 @@ COLUMN = Column(
     scale=None,
     relid=16384,
 )
-FIND_COLUMN_ROW = (16384, "r", "sales", "Orders", QUALIFIED, False, 23, -1, "integer", True)
+FIND_COLUMN_ROW = (
+    16384,
+    "r",
+    "sales",
+    "Orders",
+    QUALIFIED,
+    False,
+    23,
+    -1,
+    "integer",
+    True,
+    "UTF8",
+    None,
+    None,
+    None,
+)
 TABLE = [("r", "2000", QUALIFIED)]
 FACTS = ("2026-11-20 08:00:00.5+00", 3600, 150)
 # The first example of spec section 13.
@@ -297,3 +313,17 @@ def test_the_distribution_is_the_input_without_partitions() -> None:
         **stats.report(),
     }
     assert plan({**found, "partitions": 4}).parts == plan(expected).parts
+
+
+def test_the_statistics_of_another_collation_are_refused() -> None:
+    column = replace(COLUMN, type_name="text", collation="en_US.utf8")
+    fake = FakeConnection()
+    with pytest.raises(CatalogError) as caught:
+        read_statistics(cast("psycopg.Connection[Any]", fake), column)
+    assert caught.value.code == "collation_not_bytes"
+    assert caught.value.message == (
+        "the collation of column 'id' of sales.\"Orders\", en_US.utf8, does not sort by bytes,"
+        " so its statistics are in another order than the ranges; plan with strategy sample,"
+        " exact or auto"
+    )
+    assert fake.queries == []

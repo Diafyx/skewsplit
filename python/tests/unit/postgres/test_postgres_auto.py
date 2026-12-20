@@ -94,7 +94,7 @@ def chosen(*results: object, column: Column = COLUMN) -> tuple[FakeConnection, C
 
 
 def test_a_type_that_ranges_cannot_split_gets_hash_predicates() -> None:
-    column = replace(COLUMN, type_name="text", splittable=False)
+    column = replace(COLUMN, type_name="boolean", splittable=False)
     fake = FakeConnection()
     choice = choose(cast("psycopg.Connection[Any]", fake), column)
     assert (choice.strategy, choice.reason, choice.distribution) == (
@@ -103,11 +103,34 @@ def test_a_type_that_ranges_cannot_split_gets_hash_predicates() -> None:
         None,
     )
     assert choice.message == (
-        "ranges cannot split text, so hash predicates split it;"
+        "ranges cannot split boolean, so hash predicates split it;"
         " each partition reads the whole table"
     )
     # Nothing is read: the statistics would not help.
     assert fake.queries == []
+
+
+def test_a_collation_that_does_not_sort_by_bytes_is_sampled() -> None:
+    column = replace(COLUMN, type_name="text", collation="en_US.utf8")
+    fake = FakeConnection()
+    choice = choose(cast("psycopg.Connection[Any]", fake), column)
+    assert (choice.strategy, choice.reason, choice.distribution) == (
+        "sample",
+        "collation_not_bytes",
+        None,
+    )
+    assert choice.message == (
+        "the column's collation, en_US.utf8, does not sort by bytes, so its statistics are"
+        " in another order; a sample is read in byte order"
+    )
+    # The statistics are not read: they could not be used.
+    assert fake.queries == []
+
+
+def test_a_filter_comes_before_the_collation() -> None:
+    column = replace(COLUMN, type_name="text", collation="en_US.utf8")
+    choice = choose(cast("psycopg.Connection[Any]", FakeConnection()), column, where="id > 'a'")
+    assert (choice.strategy, choice.reason) == ("sample", "filter_given")
 
 
 def test_a_table_never_analyzed_is_sampled() -> None:

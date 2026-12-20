@@ -77,7 +77,22 @@ class FakeConnection:
 
 QUALIFIED = 'sales."Orders"'
 COLUMN = Column("sales", "Orders", "id", QUALIFIED, "int4", None, 16384)
-FIND_COLUMN_ROW = (16384, "r", "sales", "Orders", QUALIFIED, False, 23, -1, "integer", True)
+FIND_COLUMN_ROW = (
+    16384,
+    "r",
+    "sales",
+    "Orders",
+    QUALIFIED,
+    False,
+    23,
+    -1,
+    "integer",
+    True,
+    "UTF8",
+    None,
+    None,
+    None,
+)
 
 
 def conn_of(fake: FakeConnection) -> psycopg.Connection[Any]:
@@ -215,7 +230,7 @@ def test_auto_reads_a_sample_of_a_filtered_read_without_the_statistics() -> None
 
 
 def test_auto_still_hashes_a_type_ranges_cannot_split() -> None:
-    column = Column("s", "t", "c", "s.t", "text", None, 1, splittable=False)
+    column = Column("s", "t", "c", "s.t", "boolean", None, 1, splittable=False)
     choice = choose(conn_of(FakeConnection()), column, where=FILTER)
     assert choice.reason == "unsupported_type"
 

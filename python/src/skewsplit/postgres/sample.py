@@ -19,7 +19,7 @@ from psycopg.rows import tuple_row
 
 from skewsplit.core.planner import plan
 from skewsplit.core.sample import from_sample
-from skewsplit.postgres.catalog import find_column
+from skewsplit.postgres.catalog import find_column, index_warnings
 from skewsplit.postgres.connection import (
     check_timeout,
     connection,
@@ -111,9 +111,7 @@ class Sample:
 
     def conversion_input(self, partitions: int) -> dict[str, object]:
         """Return the conversion input of spec section 14."""
-        data: dict[str, object] = {"column": self.column.name, "type": self.column.type_name}
-        if self.column.scale is not None:
-            data["scale"] = self.column.scale
+        data: dict[str, object] = self.column.input_fields()
         data.update(
             partitions=partitions,
             rows_estimate=self.rows_estimate,
@@ -221,7 +219,7 @@ def read_sample(  # noqa: PLR0913 -- the keyword-only options are the CLI's flag
                 sampling = sql.Composed([sampling, sql.SQL(" REPEATABLE (%(seed)s)")])
                 params["seed"] = seed
         query = sql.SQL(_SAMPLE).format(
-            column=sql.Identifier(column.name), table=table, sampling=sampling, where=filtered
+            column=column.expression, table=table, sampling=sampling, where=filtered
         )
         counted = cast("list[tuple[str | None, int]]", run(cursor, query, params).fetchall())
     return Sample(
@@ -272,11 +270,12 @@ def sample_distribution(  # noqa: PLR0913 -- the keyword-only options are the CL
             statement_timeout_ms=statement_timeout_ms,
             where=where,
         )
+        missing = index_warnings(conn, found)
     # The conversion does not depend on the partitions; any valid number will do.
     data = from_sample(sample.conversion_input(1))
     del data["partitions"]
     source = cast("JSON", data["source"])
-    warnings = cast("list[object]", source["warnings"]) + sample.warnings()
+    warnings = [*cast("list[object]", source["warnings"]), *sample.warnings(), *missing]
     data["source"] = {**source, **sample.report(), "warnings": warnings}
     return data
 

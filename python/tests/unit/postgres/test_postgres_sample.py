@@ -89,7 +89,22 @@ COLUMN = Column(
     scale=None,
     relid=16384,
 )
-FIND_COLUMN_ROW = (16384, "r", "sales", "Orders", QUALIFIED, False, 23, -1, "integer", True)
+FIND_COLUMN_ROW = (
+    16384,
+    "r",
+    "sales",
+    "Orders",
+    QUALIFIED,
+    False,
+    23,
+    -1,
+    "integer",
+    True,
+    "UTF8",
+    None,
+    None,
+    None,
+)
 COUNTED = [(None, 2), ("42", 6), ("7", 1), ("12", 2), ("30", 1), ("1", 1), ("20", 1), ("3", 1)]
 
 
@@ -438,3 +453,27 @@ def test_the_statistics_strategy_checks_the_timeout_first(
     arguments = ("dsn", "t", "c") if function is statistics.distribution else ("dsn", "t", "c", 4)
     with pytest.raises(ValueError, match="statement_timeout_ms must be positive, not -1"):
         function(*arguments, statement_timeout_ms=-1)
+
+
+# A text column whose collation does not sort by bytes
+
+TEXT_ROW = (
+    *(16384, "r", "sales", "Orders", QUALIFIED, False, 25, -1, "text", True),
+    *("UTF8", "c", "en_US.utf8", None),
+)
+
+
+@pytest.mark.parametrize(("indexed", "codes"), [(True, []), (False, ["collation_index_missing"])])
+def test_a_text_column_is_sampled_in_byte_order(*, indexed: bool, codes: list[str]) -> None:
+    counted = [(None, 1), ("b", 5), ("B", 4)]
+    fake = FakeConnection(TEXT_ROW, None, explained(10), counted, (indexed,))
+    result = plan_from_sample(conn_of(fake), QUALIFIED, "id", 2)
+    assert 'FROM (SELECT "id" COLLATE "C" AS v FROM sales."Orders"' in fake.queries[3][0]
+    assert result.predicates == [
+        '"id" IS NULL',
+        '"id" COLLATE "C" < \'b\'',
+        '"id" COLLATE "C" >= \'b\'',
+    ]
+    source: dict[str, Any] = result.source  # type: ignore[assignment]
+    assert [warning["code"] for warning in source["warnings"]] == codes
+    assert fake.results == []

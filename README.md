@@ -315,8 +315,8 @@ rows with one query. But **no index can serve a hash predicate, so every
 partition reads the whole table**, and the plan always warns `full_scans`.
 Prefer it when:
 
-- the column's type is not one ranges support (see below), such as `text` or
-  `boolean`;
+- the column's type is not one ranges support (see below), such as `boolean` or
+  `jsonb`;
 - the table has no statistics you can trust, you cannot run `ANALYZE`, and a
   sample (`--strategy sample`) would cost too much;
 - the table is small enough that reading it once per partition costs nothing.
@@ -412,6 +412,36 @@ tasks than `--partitions`: the value's one predicate became several. The
 combined plan has no estimates of its own, apart from each predicate's, so
 `verify --counts` measures its real sizes and skew.
 
+## Text columns
+
+Ranges split `text` and `varchar` columns in byte order, the order of the `C`
+collation ([ADR 0007](docs/adr/0007-text-ranges.md)). What that means for a
+column depends on its collation:
+
+- **It sorts by bytes**: `C`, `POSIX`, `C.UTF-8`, `pg_c_utf8` or `ucs_basic`.
+  The predicates are plain, such as `"code" >= 'K'`, every strategy works, and
+  the column's own index serves them.
+- **Any other collation**, such as `en_US.UTF-8` or an ICU locale, which is the
+  default of most databases. The predicates choose the order themselves:
+  `"code" COLLATE "C" >= 'K'`. `pg_stats` keeps the statistics in the column's
+  own order, so `--strategy statistics`, the default, fails with
+  `collation_not_bytes`. Plan with `--strategy auto`, `sample` or `exact`.
+
+The index of a column in another collation cannot serve predicates with
+`COLLATE "C"`. Without one that can, each partition reads the whole table, as
+with hash predicates, and the plan warns `collation_index_missing`. Create it
+with:
+
+```sql
+CREATE INDEX CONCURRENTLY ON public.orders (code COLLATE "C");
+```
+
+To find the collation of a column, run `\d public.orders` in `psql`; an empty
+one is the database's default, which `\l` shows.
+
+Every split point is a value from the column, so a plan contains whole texts,
+however long they are.
+
 ## Limitations
 
 - **Statistics.** A plan from `pg_stats` is as balanced as the statistics are
@@ -442,9 +472,11 @@ combined plan has no estimates of its own, apart from each predicate's, so
   partition's share, the plan warns `nulls_exceed_share`.
 - **Types.** Ranges split `smallint`, `integer`, `bigint`, `real`,
   `double precision`, `numeric` with a declared scale, `date`, `timestamp`,
-  `timestamptz` and `uuid`, which they split on its full 128-bit value. Any
-  other type, and `numeric` without a scale, is the error `unsupported_type`,
-  unless you plan hash predicates with `--method hash`, which work on any type.
+  `timestamptz`, `uuid`, which they split on its full 128-bit value, and `text`
+  and `varchar` in a UTF-8 database ([Text columns](#text-columns)). Any other
+  type, such as `char(n)` or `citext`, and `numeric` without a scale, is the
+  error `unsupported_type`, unless you plan hash predicates with
+  `--method hash`, which work on any type.
 - **Floats.** `NaN`, `Infinity` and `-Infinity` are left out of the estimates,
   with the warning `special_values_left_out`, as for `numeric`; the predicates
   still read their rows. Inside a histogram bucket the estimate spreads rows

@@ -29,6 +29,7 @@ Chosen = Literal["statistics", "sample", "hash"]
 Reason = Literal[
     "unsupported_type",
     "filter_given",
+    "collation_not_bytes",
     "statistics_missing",
     "statistics_stale",
     "statistics_unchecked",
@@ -58,7 +59,7 @@ class Choice:
         return {"strategy": self.strategy, "reason": self.reason, "message": self.message}
 
 
-def choose(
+def choose(  # noqa: PLR0911 -- one return for each row of the spec's table
     conn: psycopg.Connection[Any],
     column: Column,
     *,
@@ -88,6 +89,13 @@ def choose(
             "filter_given",
             "the read is filtered, and pg_stats describes the whole table, so a sample"
             " of the rows the filter keeps is read",
+        )
+    if column.collation is not None:
+        return Choice(
+            "sample",
+            "collation_not_bytes",
+            f"the column's collation, {column.collation}, does not sort by bytes, so its"
+            " statistics are in another order; a sample is read in byte order",
         )
     try:
         statistics = read_statistics(conn, column, statement_timeout_ms=statement_timeout_ms)

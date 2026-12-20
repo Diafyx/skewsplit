@@ -1,0 +1,20 @@
+{
+  "description": "text elements come back as they are. A quoted NULL is the text NULL, a quoted empty element the empty text, and inside quotes \\\" is \" and \\\\ is \\. NaN is a text like any other.",
+  "input": {
+    "text": "{\"NULL\",\"\",a,\"it's \\\"b\\\\c\\\"\",\"x,y\",\" z\",NaN,é}",
+    "type": "text"
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "values": [
+      "NULL",
+      "",
+      "a",
+      "it's \"b\\c\"",
+      "x,y",
+      " z",
+      "NaN",
+      "é"
+    ]
+  }
+}

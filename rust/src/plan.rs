@@ -21,7 +21,7 @@
 use std::fmt::Write as _;
 
 use crate::SPEC_VERSION;
-use crate::codecs::{printable, quoted};
+use crate::codecs::{one_line, printable, quoted};
 use crate::error::SpecError;
 use crate::json::{JsonError, Object, Value};
 
@@ -302,7 +302,10 @@ impl Plan {
     /// strategy `auto` chose (spec section 17), a line on the sample for a
     /// plan from one (section 14), each predicate with its estimated rows,
     /// and a line for each warning, the plan's and then those in
-    /// `source["warnings"]`. The layout may change; read the JSON in code.
+    /// `source["warnings"]`. Each is on one line: a character that is not
+    /// printable, which a column name or a `text` value can hold, is shown as
+    /// Python's `repr` escapes it. The layout may change; read the JSON in
+    /// code.
     #[must_use]
     pub fn report(&self) -> String {
         let kind = match self.scale {
@@ -337,6 +340,7 @@ impl Plan {
             .map(|warning| (warning.code.as_str(), warning.message.as_str()))
             .chain(source_warnings(&self.source));
         lines.extend(warnings.map(|(code, message)| format!("warning {code}: {message}")));
+        let lines: Vec<String> = lines.iter().map(|line| one_line(line)).collect();
         lines.join("\n")
     }
 

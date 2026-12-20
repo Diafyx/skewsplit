@@ -1,0 +1,22 @@
+{
+  "description": "A text value cannot hold U+0000.",
+  "input": {
+    "column": "city",
+    "type": "text",
+    "partitions": 4,
+    "rows_estimate": 100,
+    "sample_null_rows": 1,
+    "sample_values": [
+      {
+        "value": "a\u0000",
+        "rows": 1
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

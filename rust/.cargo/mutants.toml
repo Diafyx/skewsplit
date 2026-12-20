@@ -11,5 +11,5 @@ exclude_re = [
     # `first`. Picking `lower` adds no point, as its G is `base`, and a later
     # target, at least half of G(first) - base, picks `first`, so the points
     # are the same.
-    '^src/planner\.rs:428:42: replace > with >= in split_points',
+    '^src/planner\.rs:441:42: replace > with >= in split_points',
 ]

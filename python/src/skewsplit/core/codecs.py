@@ -3,7 +3,9 @@
 Every type the planner can split maps each value to an integer, its ordinal,
 so that the order of ordinals is the order of the values (spec section 2).
 The planner works on ordinals only; a codec reads values from PostgreSQL's
-text form and writes them back to text and to SQL literals.
+text form and writes them back to text and to SQL literals. A ``text`` value's
+ordinal depends on the other texts of the input, so its codec is built from
+them, with :meth:`Codec.for_values`.
 
 >>> from skewsplit.core.codecs import codec_for
 >>> codec = codec_for("date", None)
@@ -21,9 +23,12 @@ import struct
 from abc import ABC, abstractmethod
 from decimal import Decimal
 from fractions import Fraction
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from skewsplit.core.errors import SpecError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 INT64_MIN: Final = -(2**63)
 INT64_MAX: Final = 2**63 - 1
@@ -88,6 +93,29 @@ class Codec(ABC):
         self.max_ordinal = max_ordinal
         self._form = form
 
+    def for_values(self, texts: Iterable[str]) -> Codec:  # noqa: ARG002 -- TextCodec uses them
+        """Return the codec for an input that holds these values.
+
+        Only ``text`` has ordinals that depend on the input; the codec of any
+        other type is returned as it is, and does not read the values.
+
+        Raises:
+            SpecError: ``invalid_value`` for the first value that is not text.
+        """
+        return self
+
+    def canonical(self, text: str) -> str:
+        """Return a value in its output form, as :meth:`text` writes it.
+
+        Raises:
+            SpecError: As :meth:`parse`.
+        """
+        return self.text(self.parse(text))
+
+    def shown(self, ordinal: int) -> str:
+        """Return the value of an ordinal as a message for people names it."""
+        return self.text(ordinal)
+
     def parse(self, text: str) -> int:
         """Return the ordinal of a value in the type's text form.
 
@@ -126,17 +154,19 @@ class Codec(ABC):
         """Return the text form of an ordinal within the range."""
 
     def _invalid(self, text: str) -> SpecError:
+        message = f"{_shown(text)} is not a valid {self.type_name} value: {self._reason(text)}"
+        return SpecError("invalid_value", message)
+
+    def _reason(self, text: str) -> str:
+        """Say why a text is not in the type's form."""
         lowered = text.strip().lower()
         if lowered in _SPECIAL_VALUES:
-            reason = "special values such as infinity and NaN have no ordinal and cannot be planned"
-        elif lowered.endswith(" bc"):
-            reason = "values before year 1 (BC) are not supported"
-        elif _NEGATIVE_ZERO.fullmatch(text) and not isinstance(self, FloatCodec):
-            reason = "zero is written without a minus sign"
-        else:
-            reason = f"expected {self._form}"
-        message = f"{_shown(text)} is not a valid {self.type_name} value: {reason}"
-        return SpecError("invalid_value", message)
+            return "special values such as infinity and NaN have no ordinal and cannot be planned"
+        if lowered.endswith(" bc"):
+            return "values before year 1 (BC) are not supported"
+        if _NEGATIVE_ZERO.fullmatch(text) and not isinstance(self, FloatCodec):
+            return "zero is written without a minus sign"
+        return f"expected {self._form}"
 
     def _out_of_range(self, what: str) -> SpecError:
         low, high = self._format(self.min_ordinal), self._format(self.max_ordinal)
@@ -424,6 +454,70 @@ class FloatCodec(Codec):
         return float(struct.unpack(">d", magnitude.to_bytes(8, "big"))[0])
 
 
+class TextCodec(Codec):
+    """``text``: the ordinal is the position among the input's distinct texts, from 0.
+
+    The texts are in the order of their code points, which is the order of
+    their UTF-8 bytes. Neighbouring texts have neighbouring ordinals, so every
+    split point is a text of the input (spec section 2, ADR 0007).
+    """
+
+    def __init__(self, texts: Iterable[str] = ()) -> None:
+        """Create the codec for an input that holds ``texts``, in any order."""
+        super().__init__("text", 0, -1, "text without U+0000 or an unpaired surrogate")
+        self._texts = sorted({self.canonical(text) for text in texts})
+        self._positions = {text: position for position, text in enumerate(self._texts)}
+        self.max_ordinal = len(self._texts) - 1
+
+    def for_values(self, texts: Iterable[str]) -> Codec:
+        """Return the codec for an input that holds these texts."""
+        return TextCodec(texts)
+
+    def canonical(self, text: str) -> str:
+        """Return the text itself, which need not be one of the codec's texts."""
+        if not _is_text(text):
+            raise self._invalid(text)
+        return text
+
+    def shown(self, ordinal: int) -> str:
+        """Return the text quoted and shortened, as it can hold any character."""
+        return _shown(self.text(ordinal))
+
+    def literal(self, ordinal: int) -> str:
+        r"""Return the text quoted, as ``'it''s'``, or as ``E'a\\b'`` if it has a backslash.
+
+        Whether a backslash escapes the next character of a plain literal
+        depends on ``standard_conforming_strings``. In an ``E`` literal it
+        always does, so doubling it there is right for both settings.
+        """
+        text = self.text(ordinal).replace("'", "''")
+        if "\\" in text:
+            return "E'" + text.replace("\\", "\\\\") + "'"
+        return f"'{text}'"
+
+    def _parse(self, text: str) -> int | None:
+        return self._positions.get(text, len(self._texts)) if _is_text(text) else None
+
+    def _format(self, ordinal: int) -> str:
+        return self._texts[ordinal]
+
+    def _reason(self, _: str) -> str:
+        return f"expected {self._form}"
+
+    def _out_of_range(self, what: str) -> SpecError:
+        message = f"{what} is not among the {len(self._texts)} distinct texts of the input"
+        return SpecError("value_out_of_range", message)
+
+
+def _is_text(text: str) -> bool:
+    """Whether PostgreSQL can hold the text in UTF-8: no U+0000 and no unpaired surrogate."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\0" not in text
+
+
 def _decimal_exponent(value: Fraction) -> int:
     """Return the exponent of the first digit of a positive value: 10^e <= value < 10^(e+1)."""
     # A numerator of a digits and a denominator of b digits give a value from
@@ -472,6 +566,7 @@ _FIXED: Final[dict[str, Codec]] = {
     "uuid": UuidCodec(),
     "float4": FloatCodec("float4", 8, 23, 6),
     "float8": FloatCodec("float8", 11, 52, 15),
+    "text": TextCodec(),
 }
 TYPE_NAMES: Final = (*_FIXED, "numeric")
 
@@ -482,6 +577,9 @@ def _unsupported_type(message: str) -> SpecError:
 
 def codec_for(type_name: str, scale: int | None) -> Codec:
     """Return the codec for a column type and, for ``numeric`` only, its scale.
+
+    The codec of ``text`` knows no texts yet: :meth:`Codec.for_values` gives
+    the one for an input.
 
     Raises:
         SpecError: ``unsupported_type`` if the type is not supported, ``scale``

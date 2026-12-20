@@ -20,7 +20,7 @@ pytestmark = pytest.mark.conformance
 SPECIAL = set('{},"\\ \t\n\r\v\f')
 TYPES = [("int2", None), ("int4", None), ("int8", None), ("numeric", 2), ("numeric", 0)]
 TYPES += [("date", None), ("timestamp", None), ("timestamptz", None), ("uuid", None)]
-TYPES += [("float4", None), ("float8", None)]
+TYPES += [("float4", None), ("float8", None), ("text", None)]
 
 
 def quote(item: str | None) -> str:
@@ -68,9 +68,11 @@ def test_any_text_reads_or_is_invalid_array(text: str) -> None:
 def test_printed_values_read_back_in_output_form(data: st.DataObject) -> None:
     type_name, scale = data.draw(st.sampled_from(TYPES))
     codec = codec_for(type_name, scale)
-    ordinal = st.integers(codec.min_ordinal, codec.max_ordinal)
-    ordinals = data.draw(st.lists(ordinal, max_size=MAX_ITEMS))
-    texts = [codec.text(ordinal) for ordinal in ordinals]
+    if type_name == "text":
+        values = st.text(st.characters(exclude_categories=["Cs"], exclude_characters="\0"))
+    else:
+        values = st.integers(codec.min_ordinal, codec.max_ordinal).map(codec.text)
+    texts = data.draw(st.lists(values, max_size=MAX_ITEMS))
     assert parse_values(array_out(list(texts), data.draw(LOWER)), codec) == texts
 
 
@@ -83,4 +85,4 @@ def test_any_text_gives_values_or_a_spec_error(
     if isinstance(values, str):
         assert values in {"invalid_array", "invalid_value", "value_out_of_range"}
     else:
-        assert [codec.text(codec.parse(str(value))) for value in values] == values
+        assert [codec.canonical(str(value)) for value in values] == values

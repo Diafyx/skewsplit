@@ -1,0 +1,90 @@
+{
+  "description": "The empty text is a value and sorts first, at ordinal 0 = MIN. It holds 600 of 1000 rows and is dominant. No text is below it, but the range < '' stays, with 0 rows. Above it, two buckets of 200 rows: the target 200 is met exactly at b. Skew score (2 * 600 * 4 * 1000 + 1000) / 2000 = 2400.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "",
+        "rows": 600
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "a",
+        "b",
+        "c"
+      ],
+      "rows": 400
+    }
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 1000,
+      "null": 0,
+      "non_null": 1000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": ""
+        },
+        "sql": "\"ref\" < ''",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "value",
+        "value": "",
+        "sql": "\"ref\" = ''",
+        "estimated_rows": 600
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": ""
+        },
+        "upper": {
+          "op": "<",
+          "value": "b"
+        },
+        "sql": "\"ref\" > '' AND \"ref\" < 'b'",
+        "estimated_rows": 200
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "b"
+        },
+        "upper": null,
+        "sql": "\"ref\" >= 'b'",
+        "estimated_rows": 200
+      }
+    ],
+    "skew_score": 2.4,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "",
+        "rows": 600
+      }
+    ],
+    "source": null
+  }
+}

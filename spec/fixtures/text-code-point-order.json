@@ -1,0 +1,88 @@
+{
+  "description": "Characters of 1, 2, 3, 3 and 4 bytes in UTF-8: U+007A, U+00E9, U+20AC, U+FF5A and U+1F600, in the order of their code points, which is the order of their UTF-8 bytes. In UTF-16, U+1F600 is written D83D DE00 and would sort before U+FF5A: that order is wrong, and these bounds would be out of order. Four buckets of 100 rows; the targets 100, 200 and 300 are met exactly at the inner bounds. Skew score (2 * 100 * 4 * 1000 + 400) / 800 = 1000.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "z",
+        "é",
+        "€",
+        "ｚ",
+        "😀"
+      ],
+      "rows": 400
+    }
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 400,
+      "null": 0,
+      "non_null": 400
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "é"
+        },
+        "sql": "\"ref\" < 'é'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "é"
+        },
+        "upper": {
+          "op": "<",
+          "value": "€"
+        },
+        "sql": "\"ref\" >= 'é' AND \"ref\" < '€'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "€"
+        },
+        "upper": {
+          "op": "<",
+          "value": "ｚ"
+        },
+        "sql": "\"ref\" >= '€' AND \"ref\" < 'ｚ'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "ｚ"
+        },
+        "upper": null,
+        "sql": "\"ref\" >= 'ｚ'",
+        "estimated_rows": 100
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

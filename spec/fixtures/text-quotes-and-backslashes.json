@@ -1,0 +1,90 @@
+{
+  "description": "Texts with quotes and backslashes. In byte order: \\'; -- (ordinal 0), a\\b (1), it's (2) and say \"hi\" (3). \\'; -- holds 400 of 1000 rows, 400 * 4 >= 1000, and is dominant; it has a backslash, so its literal is an E literal with the backslash and the quote doubled. Two buckets of 300 rows lie above it. The segment above gets the extra range (600 > 0), and its target 300 is met exactly at it's, whose literal only doubles the quote. Skew score (2 * 400 * 4 * 1000 + 1000) / 2000 = 1600.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "\\'; --",
+        "rows": 400
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "a\\b",
+        "it's",
+        "say \"hi\""
+      ],
+      "rows": 600
+    }
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 1000,
+      "null": 0,
+      "non_null": 1000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "\\'; --"
+        },
+        "sql": "\"ref\" < E'\\\\''; --'",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "value",
+        "value": "\\'; --",
+        "sql": "\"ref\" = E'\\\\''; --'",
+        "estimated_rows": 400
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "\\'; --"
+        },
+        "upper": {
+          "op": "<",
+          "value": "it's"
+        },
+        "sql": "\"ref\" > E'\\\\''; --' AND \"ref\" < 'it''s'",
+        "estimated_rows": 300
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "it's"
+        },
+        "upper": null,
+        "sql": "\"ref\" >= 'it''s'",
+        "estimated_rows": 300
+      }
+    ],
+    "skew_score": 1.6,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "\\'; --",
+        "rows": 400
+      }
+    ],
+    "source": null
+  }
+}

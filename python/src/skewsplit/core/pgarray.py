@@ -75,7 +75,7 @@ def parse_values(text: str, codec: Codec) -> list[str]:
         SpecError: ``invalid_array`` for bad array text or a NULL element,
             or the codec's ``invalid_value`` or ``value_out_of_range``.
     """
-    return [codec.text(codec.parse(item)) for item in parse_elements(text)]
+    return [codec.canonical(item) for item in parse_elements(text)]
 
 
 def _element(text: str, pos: int) -> tuple[str | None, int]:

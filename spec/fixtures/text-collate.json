@@ -1,0 +1,91 @@
+{
+  "description": "A column whose own collation does not sort by bytes: every comparison has COLLATE \"C\", and IS NULL has none. In byte order: B 0, a 1, b 2, c 3. a is dominant (300 * 4 >= 500). It lies halfway by ordinal in the bucket from B to b, so 50 rows are below it and 150 above, which get the extra range. Its target is 75: x_hi is c with 150, 75 away, and x_lo is b with 50, 25 away, so the split point is b. Skew score (2 * 300 * 4 * 1000 + 520) / 1040 = 2308.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "collate": "C",
+    "partitions": 4,
+    "null_rows": 20,
+    "mcv": [
+      {
+        "value": "a",
+        "rows": 300
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "B",
+        "b",
+        "c"
+      ],
+      "rows": 200
+    }
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 520,
+      "null": 20,
+      "non_null": 500
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 20
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "a"
+        },
+        "sql": "\"ref\" COLLATE \"C\" < 'a'",
+        "estimated_rows": 50
+      },
+      {
+        "kind": "value",
+        "value": "a",
+        "sql": "\"ref\" COLLATE \"C\" = 'a'",
+        "estimated_rows": 300
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "a"
+        },
+        "upper": {
+          "op": "<",
+          "value": "b"
+        },
+        "sql": "\"ref\" COLLATE \"C\" > 'a' AND \"ref\" COLLATE \"C\" < 'b'",
+        "estimated_rows": 50
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "b"
+        },
+        "upper": null,
+        "sql": "\"ref\" COLLATE \"C\" >= 'b'",
+        "estimated_rows": 100
+      }
+    ],
+    "skew_score": 2.308,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "a",
+        "rows": 300
+      }
+    ],
+    "source": null
+  }
+}

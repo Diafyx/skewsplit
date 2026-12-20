@@ -61,7 +61,7 @@ def test_plan_checks_the_partitions(partitions: int) -> None:
 
 def test_plan_checks_the_distribution() -> None:
     with pytest.raises(skewsplit.SpecError) as caught:
-        skewsplit.plan({**DISTRIBUTION, "type": "text"}, 4)
+        skewsplit.plan({**DISTRIBUTION, "type": "jsonb"}, 4)
     assert caught.value.code == "unsupported_type"
 
 

@@ -6,7 +6,9 @@
 //! PostgreSQL's text form and writes them back to text and to SQL literals.
 //! Ordinals are `i128`. A `uuid` ordinal is its 128-bit number minus 2^127,
 //! so `uuid` ordinals fill the whole range of `i128`. A `float4` or `float8`
-//! ordinal is the finite value's sign and magnitude bits.
+//! ordinal is the finite value's sign and magnitude bits. A `text` ordinal is
+//! the text's position among the texts of the input, so its codec is built
+//! from them, with [`Codec::for_values`].
 //!
 //! ```
 //! use skewsplit::codecs::codec_for;
@@ -17,6 +19,7 @@
 //! # Ok::<(), skewsplit::SpecError>(())
 //! ```
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use crate::error::{ErrorCode, SpecError};
@@ -28,7 +31,7 @@ pub const INT64_MAX: i128 = i64::MAX as i128;
 /// The largest `numeric` scale.
 pub const MAX_SCALE: u32 = 1000;
 /// The supported types, in the order error messages list them.
-pub const TYPE_NAMES: [&str; 10] = [
+pub const TYPE_NAMES: [&str; 11] = [
     "int2",
     "int4",
     "int8",
@@ -38,6 +41,7 @@ pub const TYPE_NAMES: [&str; 10] = [
     "uuid",
     "float4",
     "float8",
+    "text",
     "numeric",
 ];
 
@@ -72,7 +76,7 @@ const FLOAT4_INFINITY: i128 = 0xff << 23;
 const FLOAT8_INFINITY: i128 = 0x7ff << 52;
 
 /// How a type maps values to ordinals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
     /// `int2`, `int4` and `int8`: the ordinal is the value.
     Integer,
@@ -88,10 +92,13 @@ enum Kind {
     /// `float4` (`false`) and `float8` (`true`): the magnitude of a finite
     /// value, the bits of its absolute value, with the value's sign.
     Float(bool),
+    /// `text`: the position among the input's distinct texts, which are here
+    /// in the order of their bytes.
+    Text(Vec<String>),
 }
 
 /// The conversions for one column type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Codec {
     type_name: &'static str,
     kind: Kind,
@@ -100,6 +107,9 @@ pub struct Codec {
 }
 
 /// Return the codec for a column type and, for `numeric` only, its scale.
+///
+/// The codec of `text` knows no texts yet: [`Codec::for_values`] gives the one
+/// for an input.
 ///
 /// # Errors
 ///
@@ -144,6 +154,7 @@ pub fn codec_for(type_name: &str, scale: Option<i64>) -> Result<Codec, SpecError
             1 - FLOAT8_INFINITY,
             FLOAT8_INFINITY - 1,
         ),
+        "text" => Codec::texts(Vec::new()),
         _ => {
             return Err(unsupported_type(format!(
                 "type {} is not supported; expected one of {}",
@@ -188,6 +199,47 @@ impl Codec {
         Self::new(type_name, Kind::Timestamp(suffix), low, high)
     }
 
+    /// `text`, for an input with these texts: sorted, and each only once.
+    fn texts(texts: Vec<String>) -> Self {
+        // A Vec never has more elements than an i128 can count.
+        let count = i128::try_from(texts.len()).unwrap_or(i128::MAX);
+        Self::new("text", Kind::Text(texts), 0, count - 1)
+    }
+
+    /// The codec for an input that holds these values.
+    ///
+    /// Only `text` has ordinals that depend on the input: a text's ordinal is
+    /// its position among the distinct texts, in the order of their bytes. The
+    /// codec of any other type is returned as it is, and does not read the
+    /// values.
+    ///
+    /// ```
+    /// use skewsplit::codecs::codec_for;
+    ///
+    /// let codec = codec_for("text", None)?.for_values(["b", "a", "it's", "b"])?;
+    /// assert_eq!((codec.parse("a")?, codec.parse("b")?), (0, 1));
+    /// assert_eq!(codec.literal(2)?, "'it''s'");
+    /// # Ok::<(), skewsplit::SpecError>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// `invalid_value` for the first value that is not text.
+    pub fn for_values<'a>(
+        &self,
+        values: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Self, SpecError> {
+        if !matches!(self.kind, Kind::Text(_)) {
+            return Ok(self.clone());
+        }
+        // A BTreeSet keeps its values sorted and distinct.
+        let texts = values
+            .into_iter()
+            .map(|text| self.canonical(text))
+            .collect::<Result<BTreeSet<String>, SpecError>>()?;
+        Ok(Self::texts(texts.into_iter().collect()))
+    }
+
     /// The PostgreSQL type name used in the input and in casts.
     #[must_use]
     pub fn type_name(&self) -> &'static str {
@@ -209,8 +261,9 @@ impl Codec {
     /// The type's special values, which have no ordinal (spec sections 13
     /// and 14): `infinity` and `-infinity` for dates and timestamps, and
     /// `NaN`, `Infinity` and `-Infinity` for `numeric`, `float4` and
-    /// `float8`. The integer types and `uuid` have none. A conversion leaves them out of the estimate,
-    /// although the predicates still cover their rows.
+    /// `float8`. The integer types, `uuid` and `text` have none. A conversion
+    /// leaves them out of the estimate, although the predicates still cover
+    /// their rows.
     #[must_use]
     pub fn special_values(&self) -> &'static [&'static str] {
         match self.type_name {
@@ -245,6 +298,35 @@ impl Codec {
         Ok(ordinal)
     }
 
+    /// Return a value in its output form, as [`text`](Self::text) writes it.
+    /// A `text` value is its own output form, and need not be one of the
+    /// codec's texts.
+    ///
+    /// # Errors
+    ///
+    /// As [`parse`](Self::parse) if the value is not in the type's text form
+    /// or range.
+    pub fn canonical(&self, text: &str) -> Result<String, SpecError> {
+        if !matches!(self.kind, Kind::Text(_)) {
+            return self.text(self.parse(text)?);
+        }
+        // A Rust string never holds an unpaired surrogate.
+        if text.contains('\0') {
+            return Err(self.invalid(text));
+        }
+        Ok(text.to_owned())
+    }
+
+    /// The value of an ordinal as a message for people names it: a `text`
+    /// value quoted and shortened, as it can hold any character.
+    pub(crate) fn shown(&self, ordinal: i128) -> String {
+        let text = self.text(ordinal).unwrap_or_default();
+        match self.kind {
+            Kind::Text(_) => shown(&text),
+            _ => text,
+        }
+    }
+
     /// Return the canonical text form of an ordinal.
     ///
     /// # Errors
@@ -258,7 +340,8 @@ impl Codec {
     }
 
     /// Return the SQL literal of an ordinal, as written in a predicate:
-    /// numbers bare, the other types quoted with a cast (spec section 5).
+    /// numbers bare, `text` quoted, the other types quoted with a cast (spec
+    /// section 5).
     ///
     /// # Errors
     ///
@@ -272,6 +355,7 @@ impl Codec {
             Kind::Date | Kind::Timestamp(_) | Kind::Uuid | Kind::Float(_) => {
                 format!("'{text}'::{}", self.type_name)
             }
+            Kind::Text(_) => text_literal(&text),
         })
     }
 
@@ -288,6 +372,14 @@ impl Codec {
             Kind::Timestamp(suffix) => timestamp_ordinal(text.strip_suffix(suffix)?.as_bytes()),
             Kind::Uuid => uuid_ordinal(text.as_bytes()),
             Kind::Float(double) => float_ordinal(text, double, self.max_ordinal),
+            // A text that is not in the input is out of range.
+            Kind::Text(ref texts) => (!text.contains('\0')).then(|| {
+                texts
+                    .binary_search_by(|known| known.as_str().cmp(text))
+                    .map_or(self.max_ordinal + 1, |position| {
+                        i128::try_from(position).unwrap_or(i128::MAX)
+                    })
+            }),
         }
     }
 
@@ -300,6 +392,11 @@ impl Codec {
             Kind::Timestamp(suffix) => timestamp_text(ordinal) + suffix,
             Kind::Uuid => uuid_text(ordinal),
             Kind::Float(double) => float_text(ordinal, double),
+            Kind::Text(ref texts) => usize::try_from(ordinal)
+                .ok()
+                .and_then(|position| texts.get(position))
+                .cloned()
+                .unwrap_or_default(),
         }
     }
 
@@ -320,12 +417,15 @@ impl Codec {
             Kind::Float(_) => "a number with the shortest digits closer to the value than to \
                  any other float, as PostgreSQL prints it, such as 0.1, -2.5 or 1e+20"
                 .to_owned(),
+            Kind::Text(_) => "text without U+0000 or an unpaired surrogate".to_owned(),
         }
     }
 
     fn invalid(&self, text: &str) -> SpecError {
         let lowered = text.trim().to_lowercase();
-        let reason = if SPECIAL_VALUES.contains(&lowered.as_str()) {
+        let reason = if matches!(self.kind, Kind::Text(_)) {
+            format!("expected {}", self.form())
+        } else if SPECIAL_VALUES.contains(&lowered.as_str()) {
             "special values such as infinity and NaN have no ordinal and cannot be planned"
                 .to_owned()
         } else if lowered.ends_with(" bc") {
@@ -344,6 +444,11 @@ impl Codec {
     }
 
     fn out_of_range(&self, what: &str) -> SpecError {
+        if let Kind::Text(texts) = &self.kind {
+            let count = texts.len();
+            let message = format!("{what} is not among the {count} distinct texts of the input");
+            return SpecError::new(ErrorCode::ValueOutOfRange, message);
+        }
         let low = self.format(self.min_ordinal);
         let high = self.format(self.max_ordinal);
         let message = format!(
@@ -773,6 +878,19 @@ fn numeric_text(ordinal: i128, scale: u32) -> String {
     format!("{sign}{whole}.{fraction}")
 }
 
+/// A text as an SQL literal, with each quote doubled. Whether a backslash
+/// escapes the next character of a plain literal depends on PostgreSQL's
+/// `standard_conforming_strings`. In an `E` literal it always does, so a text
+/// with a backslash is one, with each backslash doubled.
+fn text_literal(text: &str) -> String {
+    let quoted = text.replace('\'', "''");
+    if quoted.contains('\\') {
+        format!("E'{}'", quoted.replace('\\', "\\\\"))
+    } else {
+        format!("'{quoted}'")
+    }
+}
+
 /// `-0+(\.0+)?`: a zero with a minus sign.
 fn is_negative_zero(text: &str) -> bool {
     let Some(rest) = text.strip_prefix('-') else {
@@ -862,26 +980,40 @@ pub(crate) fn quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push(quote);
     for char in text.chars() {
-        match char {
-            '\\' => out.push_str("\\\\"),
-            char if char == quote => {
-                out.push('\\');
-                out.push(char);
-            }
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            char if !printable(char) => {
-                // Writing to a String cannot fail, so the Result is always Ok.
-                let _ = match u32::from(char) {
-                    code @ ..0x100 => write!(out, "\\x{code:02x}"),
-                    code @ ..0x1_0000 => write!(out, "\\u{code:04x}"),
-                    code => write!(out, "\\U{code:08x}"),
-                };
-            }
-            char => out.push(char),
+        if char == '\\' || char == quote {
+            out.push('\\');
+            out.push(char);
+        } else {
+            push_printable(&mut out, char);
         }
     }
     out.push(quote);
     out
+}
+
+/// Text on one line, for the report: each character that is not
+/// [`printable`], such as a line break or a terminal code, as [`quoted`]
+/// escapes it.
+pub(crate) fn one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for char in text.chars() {
+        push_printable(&mut out, char);
+    }
+    out
+}
+
+/// Add a character to `out`, escaped if it is not [`printable`].
+fn push_printable(out: &mut String, char: char) {
+    // Writing to a String cannot fail, so the Result is always Ok.
+    let _ = match char {
+        '\n' => out.write_str("\\n"),
+        '\r' => out.write_str("\\r"),
+        '\t' => out.write_str("\\t"),
+        char if printable(char) => out.write_char(char),
+        char => match u32::from(char) {
+            code @ ..0x100 => write!(out, "\\x{code:02x}"),
+            code @ ..0x1_0000 => write!(out, "\\u{code:04x}"),
+            code => write!(out, "\\U{code:08x}"),
+        },
+    };
 }

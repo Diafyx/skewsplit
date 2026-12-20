@@ -144,24 +144,24 @@ def test_a_partitioned_table_is_sampled_since_its_changes_are_not_counted(
 
 
 def test_a_column_ranges_cannot_split_gets_hash_predicates(conn: psycopg.Connection[Any]) -> None:
-    filled(conn, "auto_text", "text")
-    analyzed(conn, "auto_text")
-    result = plan(conn, "auto_text", "v", 4, strategy="auto")
+    filled(conn, "auto_char", "character(4)")
+    analyzed(conn, "auto_char")
+    result = plan(conn, "auto_char", "v", 4, strategy="auto")
     assert choice(result) == ("hash", "unsupported_type")
     source: Any = result.source
     assert source["statistics"] == "count"
     assert [part.kind for part in result.parts[1:]] == ["hash"] * 4
     assert result.report.splitlines()[1] == (
-        "strategy hash, chosen by auto: ranges cannot split text, so hash predicates split it;"
-        " each partition reads the whole table"
+        "strategy hash, chosen by auto: ranges cannot split character(4), so hash predicates"
+        " split it; each partition reads the whole table"
     )
-    found = verify(conn, "auto_text", "v", result.predicates, counts=True)
+    found = verify(conn, "auto_char", "v", result.predicates, counts=True)
     assert found.ok
     assert found.total_rows == 1000
 
 
-def test_ranges_asked_for_on_a_text_column_are_an_error(conn: psycopg.Connection[Any]) -> None:
-    filled(conn, "auto_ranges", "text")
+def test_ranges_asked_for_on_a_char_column_are_an_error(conn: psycopg.Connection[Any]) -> None:
+    filled(conn, "auto_ranges", "character(4)")
     for call in (
         lambda: plan(conn, "auto_ranges", "v", 4, method="range", strategy="auto"),
         lambda: distribution(conn, "auto_ranges", "v", strategy="auto"),
@@ -169,6 +169,16 @@ def test_ranges_asked_for_on_a_text_column_are_an_error(conn: psycopg.Connection
         with pytest.raises(CatalogError) as raised:
             call()
         assert raised.value.code == "unsupported_type"
+
+
+def test_a_collation_that_does_not_sort_by_bytes_is_sampled(
+    conn: psycopg.Connection[Any],
+) -> None:
+    filled(conn, "auto_collated", 'text COLLATE "en-x-icu"')
+    analyzed(conn, "auto_collated")
+    result = plan(conn, "auto_collated", "v", 4, strategy="auto")
+    assert choice(result) == ("sample", "collation_not_bytes")
+    assert verify(conn, "auto_collated", "v", result.predicates).ok
 
 
 def test_the_distribution_says_which_strategy_was_chosen(conn: psycopg.Connection[Any]) -> None:

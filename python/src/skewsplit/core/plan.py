@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Final, Literal
 if TYPE_CHECKING:
     from skewsplit.core.errors import SpecError
 
-SPEC_VERSION: Final = "1.3"
+SPEC_VERSION: Final = "1.4"
 
 PredicateKind = Literal["null", "value", "range", "hash"]
 WarningCode = Literal[
@@ -145,7 +145,10 @@ class Plan:
         each predicate with its estimated rows, and then a line
         for each warning: the plan's, followed by those in
         ``source["warnings"]``, which the adapters of spec sections 13 to 15
-        add. The layout may change; read :meth:`to_dict` in code.
+        add. Each is on one line: a character that is not printable, which a
+        column name or a ``text`` value can hold, is shown as Python's
+        ``repr`` escapes it. The layout may change; read :meth:`to_dict` in
+        code.
         """
         kind = self.type_name if self.scale is None else f"{self.type_name}, scale {self.scale}"
         skew = "no skew score"
@@ -167,7 +170,7 @@ class Plan:
         warnings: list[tuple[str, str]] = [(w.code, w.message) for w in self.warnings]
         warnings += _source_warnings(self.source)
         lines.extend(f"warning {code}: {message}" for code, message in warnings)
-        return "\n".join(lines)
+        return "\n".join(map(_one_line, lines))
 
     def to_dict(self) -> JSON:
         """Return the plan as the JSON object of spec section 10."""
@@ -286,6 +289,11 @@ def _scala_string(text: str) -> str:
             units = char.encode("utf-16-be", "surrogatepass")
             out.extend(f"\\u{units[i]:02x}{units[i + 1]:02x}" for i in range(0, len(units), 2))
     return '"' + "".join(out) + '"'
+
+
+def _one_line(text: str) -> str:
+    """Escape the characters that are not printable, such as line breaks and terminal codes."""
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
 
 
 def _auto_line(source: object) -> list[str]:

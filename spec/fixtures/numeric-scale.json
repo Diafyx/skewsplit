@@ -24,7 +24,7 @@
     }
   },
   "expected": {
-    "spec_version": "1.3",
+    "spec_version": "1.4",
     "column": "amount \"EUR\"",
     "type": "numeric",
     "scale": 2,

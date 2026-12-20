@@ -38,8 +38,13 @@ out of date, plan from a sample of the table instead:
 plan = postgres.plan(dsn, "public.orders", "customer_id", 16, strategy="sample", seed=7)
 ```
 
-For a column of another type, such as `text` or `boolean`, `method="hash"` plans
+For a column of another type, such as `boolean` or `jsonb`, `method="hash"` plans
 hash predicates; every partition then reads the whole table.
+
+A `text` or `varchar` column is split in byte order. Unless its collation sorts
+that way, as `C` does, plan with `strategy="auto"`, `"sample"` or `"exact"`, and
+create an index on `(column COLLATE "C")` for the predicates to use. The main
+README explains text columns.
 
 `strategy="auto"` chooses for you: the statistics when they are fresh, a
 sample when they are missing or out of date, and hash predicates for a column

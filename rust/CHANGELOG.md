@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/Diafyx/skewsplit/compare/rust-v0.4.0...rust-v0.5.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **spec:** in the Rust crate, skewsplit::codecs::Codec is no longer Copy, because the codec of text holds the input's texts. Borrow it or call clone() where it was copied. The Python API has no breaking change.
+
+### Features
+
+* **spec:** split float columns into ranges (spec 1.3) ([#165](https://github.com/Diafyx/skewsplit/issues/165)) ([69e2358](https://github.com/Diafyx/skewsplit/commit/69e2358b8c80895ee61aef732ac190b97f05a64b))
+* **spec:** split text columns into ranges (spec 1.4) ([#179](https://github.com/Diafyx/skewsplit/issues/179)) ([111f1b5](https://github.com/Diafyx/skewsplit/commit/111f1b505e2125102d720eaa32becdee71ec8459)), closes [#176](https://github.com/Diafyx/skewsplit/issues/176)
+
 ## [0.4.0](https://github.com/Diafyx/skewsplit/compare/rust-v0.3.0...rust-v0.4.0) (2026-11-30)
 
 

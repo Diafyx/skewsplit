@@ -276,7 +276,7 @@ jobs:
 
   # Downloads the JDBC driver for spark-e2e once per run (make pgjdbc), checked
   # by hash, so the legs make no request to Maven Central: it has refused some
-  # of their parallel downloads.
+  # of their parallel downloads. The jar is cached between runs as well.
   pgjdbc:
     name: pgjdbc
     needs: changes
@@ -287,6 +287,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A run asks Maven Central for the driver only when the cache has no entry
+      # for the pinned version and hash: it sometimes refuses a request with HTTP
+      # 429. There are no restore-keys, so another version never comes back, and
+      # make checks the hash of a cached jar too.
+      - id: driver
+        name: Name the JDBC driver's cache entry
+        run: |
+          key=$(make --no-print-directory pgjdbc-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .pgjdbc
+          key: ${{ steps.driver.outputs.key }}
       - run: make pgjdbc
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

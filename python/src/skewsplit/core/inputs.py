@@ -10,7 +10,9 @@ from skewsplit.core.errors import ErrorCode, SpecError
 
 MAX_PARTITIONS: Final = 10000
 _REQUIRED: Final = ("column", "type", "partitions", "null_rows", "mcv", "histogram")
-_OPTIONAL: Final = ("scale", "source")
+_OPTIONAL: Final = ("scale", "collate", "source")
+# The one collation that predicates can name: the order of a text's bytes.
+BYTE_ORDER: Final = "C"
 
 
 @dataclass(frozen=True)
@@ -26,6 +28,8 @@ class PlanInput:
         bounds: The histogram bounds as ordinals, or empty without a histogram.
         histogram_rows: The rows the histogram covers, 0 without one.
         source: The input's ``source``, copied to the plan.
+        collate: Whether the predicates compare the column with ``COLLATE "C"``,
+            as a ``text`` column whose own collation does not sort by bytes needs.
     """
 
     column: str
@@ -36,6 +40,7 @@ class PlanInput:
     bounds: tuple[int, ...]
     histogram_rows: int
     source: object
+    collate: bool = False
 
 
 def parse_input(data: object) -> PlanInput:
@@ -49,6 +54,7 @@ def parse_input(data: object) -> PlanInput:
     if not column or "\0" in column:
         _fail("invalid_column", "the column name must not be empty or contain U+0000")
     codec = codec_for(fields["type"], fields.get("scale"))
+    _check_collate(fields)
     partitions = fields["partitions"]
     if not 1 <= partitions <= MAX_PARTITIONS:
         _fail("invalid_partitions", f"partitions is {partitions}; it must be 1 to {MAX_PARTITIONS}")
@@ -61,8 +67,10 @@ def parse_input(data: object) -> PlanInput:
         _fail("invalid_rows", "every common value needs at least 1 row")
     if fields["null_rows"] + sum(mcv_rows) + histogram_rows > INT64_MAX:
         _fail("invalid_rows", f"the total row count exceeds {INT64_MAX}")
+    bound_texts = histogram["bounds"] if histogram else []
+    codec = codec.for_values([*(entry["value"] for entry in fields["mcv"]), *bound_texts])
     mcv = sorted((codec.parse(entry["value"]), entry["rows"]) for entry in fields["mcv"])
-    bounds = tuple(codec.parse(text) for text in histogram["bounds"]) if histogram else ()
+    bounds = tuple(codec.parse(text) for text in bound_texts)
     _check_values(codec, mcv, bounds, has_histogram=histogram is not None)
     return PlanInput(
         column=column,
@@ -73,7 +81,17 @@ def parse_input(data: object) -> PlanInput:
         bounds=bounds,
         histogram_rows=histogram_rows,
         source=fields.get("source"),
+        collate="collate" in fields,
     )
+
+
+def _check_collate(fields: dict[str, Any]) -> None:
+    if "collate" not in fields:
+        return
+    if fields["type"] != "text":
+        _fail("unsupported_type", f"collate is only for text, not {fields['type']}")
+    if fields["collate"] != BYTE_ORDER:
+        _fail("unsupported_type", f"collate must be {BYTE_ORDER!r}, the order of the bytes")
 
 
 def _check_values(
@@ -81,18 +99,18 @@ def _check_values(
 ) -> None:
     for (value, _), (following, _) in zip(mcv, mcv[1:]):
         if value == following:
-            _fail("duplicate_value", f"{codec.text(value)} appears more than once in mcv")
+            _fail("duplicate_value", f"{codec.shown(value)} appears more than once in mcv")
     if has_histogram and len(bounds) < 2:  # noqa: PLR2004 -- a histogram needs two bounds
         _fail("invalid_histogram", "a histogram needs at least 2 bounds")
     for low, high in zip(bounds, bounds[1:]):
         if low > high:
             _fail(
                 "invalid_histogram",
-                f"bounds {codec.text(low)} and {codec.text(high)} are out of order",
+                f"bounds {codec.shown(low)} and {codec.shown(high)} are out of order",
             )
     common = {value for value, _ in mcv}.intersection(bounds)
     if common:
-        _fail("invalid_histogram", f"the bound {codec.text(min(common))} is also a common value")
+        _fail("invalid_histogram", f"the bound {codec.shown(min(common))} is also a common value")
 
 
 def _shape(data: object) -> dict[str, Any]:
@@ -106,6 +124,8 @@ def _shape(data: object) -> dict[str, Any]:
     _expect(data, "null_rows", int)
     if "scale" in data:
         _expect(data, "scale", int)
+    if "collate" in data:
+        _expect(data, "collate", str)
     if not isinstance(data["mcv"], list):
         _fail("invalid_input", "mcv must be a list")
     for entry in data["mcv"]:

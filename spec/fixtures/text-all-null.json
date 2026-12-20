@@ -1,0 +1,51 @@
+{
+  "description": "A text column with only NULL rows: the input has no texts, so MAX is -1. There are no rows to split and one range, IS NOT NULL, which has no COLLATE. 10 * 3 > 10 gives nulls_exceed_share. Skew score (2 * 10 * 3 * 1000 + 10) / 20 = 3000.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "collate": "C",
+    "partitions": 3,
+    "null_rows": 10,
+    "mcv": [],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 3,
+    "planned_partitions": 1,
+    "rows": {
+      "total": 10,
+      "null": 10,
+      "non_null": 0
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 10
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": null,
+        "sql": "\"ref\" IS NOT NULL",
+        "estimated_rows": 0
+      }
+    ],
+    "skew_score": 3.0,
+    "warnings": [
+      {
+        "code": "fewer_partitions",
+        "requested": 3,
+        "planned": 1
+      },
+      {
+        "code": "nulls_exceed_share",
+        "rows": 10
+      }
+    ],
+    "source": null
+  }
+}

@@ -14,7 +14,7 @@
     "modified_since_analyze": 0
   },
   "expected": {
-    "spec_version": "1.3",
+    "spec_version": "1.4",
     "input": {
       "column": "reading",
       "type": "float8",

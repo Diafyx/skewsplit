@@ -123,14 +123,14 @@ fn fields_that_are_missing_unknown_or_of_the_wrong_type() {
 #[test]
 fn checks_after_the_shape_in_python_s_order() {
     assert_eq!(
-        error(&stats(r#"{"modified_since_analyze": -1, "type": "text"}"#)),
+        error(&stats(r#"{"modified_since_analyze": -1, "type": "jsonb"}"#)),
         statistics_error("modified_since_analyze must not be negative")
     );
     assert_eq!(
-        error(&stats(r#"{"type": "text", "reltuples": []}"#)),
+        error(&stats(r#"{"type": "jsonb", "reltuples": []}"#)),
         (
             ErrorCode::UnsupportedType,
-            "type 'text' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, numeric".to_owned()
+            "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, numeric".to_owned()
         )
     );
     assert_eq!(

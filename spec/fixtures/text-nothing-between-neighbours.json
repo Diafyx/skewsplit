@@ -1,0 +1,103 @@
+{
+  "description": "Two dominant values, a (ordinal 0) and b (1), with no ordinal between them. The range between them stays, with 0 rows: it reads every text between them that the input does not have, such as aa. The two extra ranges go to the lowest segment, as all three hold 0 rows; its targets are 0, so it gets no split point. 5 of 7 partitions. Skew score (2 * 500 * 7 * 1000 + 1000) / 2000 = 3500.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 7,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "a",
+        "rows": 500
+      },
+      {
+        "value": "b",
+        "rows": 500
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 7,
+    "planned_partitions": 5,
+    "rows": {
+      "total": 1000,
+      "null": 0,
+      "non_null": 1000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "a"
+        },
+        "sql": "\"ref\" < 'a'",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "value",
+        "value": "a",
+        "sql": "\"ref\" = 'a'",
+        "estimated_rows": 500
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "a"
+        },
+        "upper": {
+          "op": "<",
+          "value": "b"
+        },
+        "sql": "\"ref\" > 'a' AND \"ref\" < 'b'",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "value",
+        "value": "b",
+        "sql": "\"ref\" = 'b'",
+        "estimated_rows": 500
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "b"
+        },
+        "upper": null,
+        "sql": "\"ref\" > 'b'",
+        "estimated_rows": 0
+      }
+    ],
+    "skew_score": 3.5,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "a",
+        "rows": 500
+      },
+      {
+        "code": "dominant_value",
+        "value": "b",
+        "rows": 500
+      },
+      {
+        "code": "fewer_partitions",
+        "requested": 7,
+        "planned": 5
+      }
+    ],
+    "source": null
+  }
+}

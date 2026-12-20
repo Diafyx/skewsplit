@@ -1,0 +1,22 @@
+{
+  "description": "The statistics of a column in a language's collation, a before B: not in byte order, so the result is not a valid input of section 1.",
+  "input": {
+    "column": "city",
+    "type": "text",
+    "partitions": 4,
+    "reltuples": [
+      "1000"
+    ],
+    "null_frac": "0.1",
+    "most_common_vals": null,
+    "most_common_freqs": null,
+    "histogram_bounds": "{a,B,c}",
+    "modified_since_analyze": 0
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "invalid_histogram"
+    }
+  }
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import operator
 import sqlite3
 from contextlib import closing
 from typing import TYPE_CHECKING, Any
@@ -31,10 +32,24 @@ TYPES = (
     "uuid",
     "float4",
     "float8",
+    "text",
+)
+# The text values of the inputs, and the texts between them that an input may
+# leave out: the empty text, shared prefixes, quotes, backslashes, and
+# characters of one to four UTF-8 bytes.
+TEXTS = (
+    *("", " ", "'", "''", "A", "B", "E'", "\\", "\\'", "a", "a'", "a\\", "aa", "ab", "b", "b\n"),
+    *("ORD-000123", "ORD-000124", "ORD-000125", "\u00e9", "\u20ac", "\uff5a", "\U0001f600"),
 )
 INTEGER_TYPES = ("int2", "int4", "int8")
+OPERATORS = {"=": operator.eq, "<": operator.lt, ">": operator.gt, ">=": operator.ge}
 # Names that need quoting, including a double quote and an SQL keyword.
 COLUMNS = ("c", "customer_id", 'a"b', "Order Id", "select")
+
+
+def codec_of(type_name: str, scale: int | None) -> Codec:
+    """The type's codec; for text, one that knows every text of TEXTS, not only the input's."""
+    return codec_for(type_name, scale).for_values(TEXTS)
 
 
 @st.composite
@@ -42,7 +57,7 @@ def inputs(draw: st.DrawFn, types: tuple[str, ...] = TYPES) -> dict[str, Any]:
     """A valid input: values in a window of the type, which may reach its limits."""
     type_name = draw(st.sampled_from(types))
     scale = draw(st.integers(0, 3)) if type_name == "numeric" else None
-    codec = codec_for(type_name, scale)
+    codec = codec_of(type_name, scale)
     width = min(
         draw(st.sampled_from([10, 1000, 10**9, 2**70, 2**128])),
         codec.max_ordinal - codec.min_ordinal,
@@ -63,6 +78,8 @@ def inputs(draw: st.DrawFn, types: tuple[str, ...] = TYPES) -> dict[str, Any]:
     data: dict[str, Any] = {"column": draw(st.sampled_from(COLUMNS)), "type": type_name}
     if scale is not None:
         data["scale"] = scale
+    if type_name == "text" and draw(st.booleans()):
+        data["collate"] = "C"
     data.update(
         {
             "partitions": draw(st.one_of(st.integers(1, 12), st.integers(1, 200))),
@@ -108,7 +125,7 @@ def probes(codec: Codec, result: Plan, data: dict[str, Any], extra: list[int]) -
 @given(inputs(), st.lists(st.integers(-(2**63), 2**63 - 1), max_size=5))
 def test_every_value_matches_exactly_one_predicate(data: dict[str, Any], extra: list[int]) -> None:
     result = plan(data)
-    codec = codec_for(data["type"], data.get("scale"))
+    codec = codec_of(data["type"], data.get("scale"))
     assert [p.kind for p in result.parts].count("null") == 1
     assert result.parts[0].kind == "null"
     for ordinal in probes(codec, result, data, extra):
@@ -131,6 +148,68 @@ def test_the_sql_reads_every_row_exactly_once(data: dict[str, Any], extra: list[
             query = f"SELECT rowid FROM t WHERE {predicate.sql}"  # noqa: S608 -- the plan's own SQL
             hits += [rowid for (rowid,) in db.execute(query)]
     assert sorted(hits) == list(range(1, len(rows) + 1))
+
+
+# Any text that PostgreSQL can hold, many of them from a few characters, so that
+# texts share prefixes and hold quotes and backslashes.
+PG_TEXTS = st.text(alphabet="ab'\\E", max_size=5) | st.text(
+    st.characters(exclude_categories=["Cs"], exclude_characters="\0"), max_size=8
+)
+
+
+def read_literal(sql: str, *, conforming: bool) -> tuple[str, str]:
+    """Read the string literal that ``sql`` starts with: its text, and the SQL after it.
+
+    The rules are those of PostgreSQL's lexer, with ``standard_conforming_strings``
+    on or off. A backslash may only escape a backslash here.
+    """
+    escapes = sql.startswith("E") or not conforming
+    sql = sql.removeprefix("E")
+    assert sql.startswith("'")
+    out, at = "", 1
+    while True:
+        if sql[at] == "'" and sql[at : at + 2] != "''":
+            return out, sql[at + 1 :]
+        if sql[at] == "'" or (escapes and sql[at] == "\\"):
+            assert sql[at + 1] == sql[at]
+            at += 1
+        out += sql[at]
+        at += 1
+
+
+@given(
+    st.dictionaries(PG_TEXTS, st.integers(1, 1000), max_size=12),
+    st.lists(PG_TEXTS, max_size=8),
+    st.integers(1, 12),
+    st.sampled_from([{}, {"collate": "C"}]),
+)
+def test_every_text_matches_one_predicate_whatever_the_settings(
+    counts: dict[str, int], others: list[str], partitions: int, collate: dict[str, str]
+) -> None:
+    """Read the SQL as PostgreSQL does and compare UTF-8 bytes, also for texts the input lacks."""
+    texts = sorted(counts, key=str.encode)
+    bounds = texts[::2] if len(texts) > 2 else []
+    data: dict[str, Any] = {"column": "c", "type": "text", "partitions": partitions, **collate}
+    data["null_rows"] = 0
+    data["mcv"] = [{"value": t, "rows": counts[t]} for t in texts if t not in bounds]
+    data["histogram"] = {"bounds": bounds, "rows": 100} if bounds else None
+    compared = '"c" COLLATE "C" ' if collate else '"c" '
+    for conforming in (True, False):
+        hits = dict.fromkeys([*texts, *others], 0)
+        for sql in plan(data).predicates[1:]:
+            tests: list[tuple[str, str]] = []
+            rest = "" if sql == '"c" IS NOT NULL' else sql
+            while rest:
+                assert rest.startswith(compared)
+                op, _, rest = rest[len(compared) :].partition(" ")
+                literal, rest = read_literal(rest, conforming=conforming)
+                assert literal in counts  # every boundary is a text of the input
+                tests.append((op, literal))
+                assert not rest or rest.startswith(" AND ")
+                rest = rest[len(" AND ") :]
+            for text in hits:
+                hits[text] += all(OPERATORS[op](text.encode(), v.encode()) for op, v in tests)
+        assert set(hits.values()) <= {1}, hits
 
 
 @given(inputs())

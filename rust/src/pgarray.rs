@@ -116,7 +116,7 @@ pub fn parse_elements(text: &str) -> Result<Vec<String>, SpecError> {
 pub fn parse_values(text: &str, codec: &Codec) -> Result<Vec<String>, SpecError> {
     parse_elements(text)?
         .iter()
-        .map(|item| codec.text(codec.parse(item)?))
+        .map(|item| codec.canonical(item))
         .collect()
 }
 

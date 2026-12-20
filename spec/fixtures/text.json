@@ -1,0 +1,88 @@
+{
+  "description": "A text column. The five distinct texts have ordinals 0 to 4 in byte order, so MIN is 0 and MAX is 4. Four buckets of 250 rows. The targets 250, 500 and 750 are met exactly at the bounds B-200, C-300 and D-400. The literals are quoted and have no cast. Skew score (2 * 250 * 4 * 1000 + 1100) / 2200 = 909.",
+  "input": {
+    "column": "ref",
+    "type": "text",
+    "partitions": 4,
+    "null_rows": 100,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "A-100",
+        "B-200",
+        "C-300",
+        "D-400",
+        "E-500"
+      ],
+      "rows": 1000
+    }
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "column": "ref",
+    "type": "text",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 1100,
+      "null": 100,
+      "non_null": 1000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ref\" IS NULL",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "B-200"
+        },
+        "sql": "\"ref\" < 'B-200'",
+        "estimated_rows": 250
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "B-200"
+        },
+        "upper": {
+          "op": "<",
+          "value": "C-300"
+        },
+        "sql": "\"ref\" >= 'B-200' AND \"ref\" < 'C-300'",
+        "estimated_rows": 250
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "C-300"
+        },
+        "upper": {
+          "op": "<",
+          "value": "D-400"
+        },
+        "sql": "\"ref\" >= 'C-300' AND \"ref\" < 'D-400'",
+        "estimated_rows": 250
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "D-400"
+        },
+        "upper": null,
+        "sql": "\"ref\" >= 'D-400'",
+        "estimated_rows": 250
+      }
+    ],
+    "skew_score": 0.909,
+    "warnings": [],
+    "source": null
+  }
+}

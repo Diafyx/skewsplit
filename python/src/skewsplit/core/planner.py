@@ -23,7 +23,7 @@ from fractions import Fraction
 from itertools import accumulate
 from typing import TYPE_CHECKING
 
-from skewsplit.core.inputs import PlanInput, parse_input
+from skewsplit.core.inputs import BYTE_ORDER, PlanInput, parse_input
 from skewsplit.core.plan import Bound, Plan, PlanWarning, Predicate
 
 if TYPE_CHECKING:
@@ -110,6 +110,8 @@ def plan_input(inp: PlanInput) -> Plan:
     counts = _allocate([segment.rows for segment in segments], n - len(dominant))
 
     quoted = '"' + inp.column.replace('"', '""') + '"'
+    # Each comparison names the collation; IS NULL does not depend on one.
+    compared = f'{quoted} COLLATE "{BYTE_ORDER}"' if inp.collate else quoted
     predicates = [Predicate("null", f"{quoted} IS NULL", inp.null_rows)]
     for j, segment in enumerate(segments):
         cuts = [segment.lower, *_split_points(g, codec, segment, counts[j]), segment.upper]
@@ -117,7 +119,7 @@ def plan_input(inp: PlanInput) -> Plan:
             low = None if start is None else Bound(">" if k == 0 else ">=", codec.text(start))
             high = None if end is None else Bound("<", codec.text(end))
             parts = [
-                f"{quoted} {bound.op} {codec.literal(ordinal)}"
+                f"{compared} {bound.op} {codec.literal(ordinal)}"
                 for bound, ordinal in ((low, start), (high, end))
                 if bound is not None and ordinal is not None
             ]
@@ -128,7 +130,7 @@ def plan_input(inp: PlanInput) -> Plan:
             value, rows = dominant[j]
             literal = codec.literal(value)
             predicates.append(
-                Predicate("value", f"{quoted} = {literal}", rows, value=codec.text(value))
+                Predicate("value", f"{compared} = {literal}", rows, value=codec.text(value))
             )
 
     warnings = _warnings(inp, dominant, not_isolated, len(predicates) - 1, total)
@@ -220,11 +222,11 @@ def _warnings(
     total: int,
 ) -> list[PlanWarning]:
     """Return the warnings of spec section 8, in its order."""
-    text, n = inp.codec.text, inp.partitions
+    text, shown, n = inp.codec.text, inp.codec.shown, inp.partitions
     warnings = [
         PlanWarning(
             "dominant_value",
-            f"{text(value)} holds {rows} rows, at least one partition's share; "
+            f"{shown(value)} holds {rows} rows, at least one partition's share; "
             "it cannot be split further on this column",
             value=text(value),
             rows=rows,
@@ -234,7 +236,7 @@ def _warnings(
     warnings += [
         PlanWarning(
             "dominant_value_not_isolated",
-            f"{text(value)} holds {rows} rows, at least one partition's share, but {n} "
+            f"{shown(value)} holds {rows} rows, at least one partition's share, but {n} "
             "partitions are too few to give it its own predicate",
             value=text(value),
             rows=rows,

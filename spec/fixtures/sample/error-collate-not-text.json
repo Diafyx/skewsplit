@@ -1,0 +1,23 @@
+{
+  "description": "collate is only for text: the result is not a valid input of section 1.",
+  "input": {
+    "column": "city",
+    "type": "int4",
+    "collate": "C",
+    "partitions": 4,
+    "rows_estimate": 100,
+    "sample_null_rows": 1,
+    "sample_values": [
+      {
+        "value": "1",
+        "rows": 1
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.4",
+    "error": {
+      "code": "unsupported_type"
+    }
+  }
+}

@@ -18,7 +18,7 @@ use std::collections::{BTreeSet, BinaryHeap};
 
 use crate::codecs::Codec;
 use crate::error::SpecError;
-use crate::inputs::{PlanInput, parse_input};
+use crate::inputs::{BYTE_ORDER, PlanInput, parse_input};
 use crate::json::Value;
 use crate::plan::{Bound, Kind, Op, Plan, PlanWarning, Predicate, WarningCode};
 
@@ -72,6 +72,12 @@ pub fn plan_input(input: &PlanInput) -> Plan {
     let counts = allocate(&sizes, ranges);
 
     let quoted = format!("\"{}\"", input.column().replace('"', "\"\""));
+    // Each comparison names the collation; IS NULL does not depend on one.
+    let compared = if input.collate() {
+        format!("{quoted} COLLATE \"{BYTE_ORDER}\"")
+    } else {
+        quoted.clone()
+    };
     // The ordinals are all in range, so their text and literals cannot fail.
     let text = |ordinal: i128| codec.text(ordinal).unwrap_or_default();
     let literal = |ordinal: i128| codec.literal(ordinal).unwrap_or_default();
@@ -81,11 +87,17 @@ pub fn plan_input(input: &PlanInput) -> Plan {
         estimated_rows: input.null_rows(),
     }];
     for (j, segment) in segments.iter().enumerate() {
-        predicates.extend(ranges_of(&g, codec, &quoted, segment, counts[j]));
+        predicates.extend(ranges_of(
+            &g,
+            codec,
+            [&quoted, &compared],
+            segment,
+            counts[j],
+        ));
         if let Some(&(value, rows)) = dominant.get(j) {
             predicates.push(Predicate {
                 kind: Kind::Value(text(value)),
-                sql: format!("{quoted} = {}", literal(value)),
+                sql: format!("{compared} = {}", literal(value)),
                 estimated_rows: rows,
             });
         }
@@ -115,11 +127,12 @@ pub fn plan_input(input: &PlanInput) -> Plan {
 
 /// The range predicates of a segment that has `count` ranges, in value order.
 /// The first starts just above the segment's lower limit, and each other at a
-/// split point (4.3 and section 5).
+/// split point (4.3 and section 5). `quoted` is the column's name, and
+/// `compared` the same with the collation of the comparisons, if it has one.
 fn ranges_of(
     g: &Estimate,
     codec: &Codec,
-    quoted: &str,
+    [quoted, compared]: [&str; 2],
     segment: &Segment,
     count: i128,
 ) -> Vec<Predicate> {
@@ -144,7 +157,7 @@ fn ranges_of(
             .into_iter()
             .filter_map(|(bound, ordinal)| {
                 Some(format!(
-                    "{quoted} {} {}",
+                    "{compared} {} {}",
                     bound.as_ref()?.op.as_str(),
                     literal(ordinal?)
                 ))
@@ -464,7 +477,7 @@ fn warnings(
                 WarningCode::DominantValue,
                 format!(
                     "{} holds {rows} rows, at least one partition's share; it cannot be split further on this column",
-                    text(value)
+                    codec.shown(value)
                 ),
             )
         })
@@ -476,7 +489,7 @@ fn warnings(
             WarningCode::DominantValueNotIsolated,
             format!(
                 "{} holds {rows} rows, at least one partition's share, but {n} partitions are too few to give it its own predicate",
-                text(value)
+                codec.shown(value)
             ),
         )
     }));

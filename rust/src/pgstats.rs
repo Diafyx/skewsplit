@@ -19,7 +19,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-use crate::codecs::{Codec, codec_for, quoted};
+use crate::codecs::{codec_for, quoted};
 use crate::decimal::{Decimal, Natural};
 use crate::error::{ErrorCode, SpecError};
 use crate::inputs::{self, Kind, invalid_input, parse_input, scale_of};
@@ -88,7 +88,7 @@ pub fn from_pg_stats(data: &Value) -> Result<Value, SpecError> {
             unestimated = unestimated.add(rows);
         } else {
             let mut entry = Object::new();
-            entry.insert("value", Value::from(output(&codec, value)?));
+            entry.insert("value", Value::from(codec.canonical(value)?));
             entry.insert("rows", rows.to_value());
             mcv.push(Value::Object(entry));
         }
@@ -107,7 +107,7 @@ pub fn from_pg_stats(data: &Value) -> Result<Value, SpecError> {
         if bounds.len() >= 2 {
             let bounds = bounds
                 .iter()
-                .map(|bound| output(&codec, bound).map(Value::from))
+                .map(|bound| codec.canonical(bound).map(Value::from))
                 .collect::<Result<_, _>>()?;
             let mut object = Object::new();
             object.insert("bounds", Value::Array(bounds));
@@ -242,11 +242,6 @@ fn warnings(rows: &Natural, unestimated: &Natural, modified: Option<&Int>) -> Ve
         warnings.push(Value::Object(warning));
     }
     warnings
-}
-
-/// A value in the output form of section 2.
-fn output(codec: &Codec, text: &str) -> Result<String, SpecError> {
-    codec.text(codec.parse(text)?)
 }
 
 /// The exact value of a decimal text as PostgreSQL prints a `real`.

@@ -15,7 +15,7 @@ use skewsplit::codecs::codec_for;
 use skewsplit::error::ErrorCode;
 use skewsplit::pgarray::{parse_array, parse_values};
 
-const TYPES: [(&str, Option<i64>); 11] = [
+const TYPES: [(&str, Option<i64>); 12] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
@@ -27,6 +27,7 @@ const TYPES: [(&str, Option<i64>); 11] = [
     ("uuid", None),
     ("float4", None),
     ("float8", None),
+    ("text", None),
 ];
 /// The characters PostgreSQL quotes an element for.
 const SPECIAL: [char; 11] = [
@@ -63,7 +64,7 @@ fuzz_target!(|data: &[u8]| {
         match parse_values(text, &codec) {
             Ok(values) => {
                 for value in values {
-                    let again = codec.text(codec.parse(&value).unwrap()).unwrap();
+                    let again = codec.canonical(&value).unwrap();
                     assert_eq!(again, value, "{type_name}");
                 }
             }

@@ -32,7 +32,9 @@ const REQUIRED: [&str; 6] = [
     "mcv",
     "histogram",
 ];
-const OPTIONAL: [&str; 2] = ["scale", "source"];
+const OPTIONAL: [&str; 3] = ["scale", "collate", "source"];
+/// The one collation that predicates can name: the order of a text's bytes.
+pub(crate) const BYTE_ORDER: &str = "C";
 
 /// A checked planner input, with values as ordinals. Only [`parse_input`]
 /// and [`InputBuilder::build`] make one, so every `PlanInput` has passed the
@@ -47,6 +49,7 @@ pub struct PlanInput {
     bounds: Vec<i128>,
     histogram_rows: i128,
     source: Value,
+    collate: bool,
 }
 
 impl PlanInput {
@@ -97,6 +100,13 @@ impl PlanInput {
     pub fn source(&self) -> &Value {
         &self.source
     }
+
+    /// Whether the predicates compare the column with `COLLATE "C"`, as a
+    /// `text` column whose own collation does not sort by bytes needs.
+    #[must_use]
+    pub fn collate(&self) -> bool {
+        self.collate
+    }
 }
 
 /// Build a planner input of spec section 1 in code, without writing JSON.
@@ -127,6 +137,7 @@ pub struct InputBuilder {
     column: String,
     type_name: String,
     scale: Option<u32>,
+    collate: bool,
     partitions: u32,
     null_rows: u64,
     mcv: Vec<(String, u64)>,
@@ -144,6 +155,7 @@ impl InputBuilder {
             column: column.into(),
             type_name: type_name.into(),
             scale: None,
+            collate: false,
             partitions,
             null_rows: 0,
             mcv: Vec::new(),
@@ -155,6 +167,14 @@ impl InputBuilder {
     /// The scale of a `numeric` column: the digits after the point.
     pub fn scale(mut self, scale: u32) -> Self {
         self.scale = Some(scale);
+        self
+    }
+
+    /// Compare a `text` column with `COLLATE "C"`, for a column whose own
+    /// collation does not sort by bytes. The common values and the histogram
+    /// must then be in byte order too, so they cannot come from `pg_stats`.
+    pub fn collate_c(mut self) -> Self {
+        self.collate = true;
         self
     }
 
@@ -199,6 +219,9 @@ impl InputBuilder {
         fields.insert("type", text(&self.type_name));
         if let Some(scale) = self.scale {
             fields.insert("scale", Value::from(i128::from(scale)));
+        }
+        if self.collate {
+            fields.insert("collate", Value::from(BYTE_ORDER));
         }
         fields.insert("partitions", Value::from(i128::from(self.partitions)));
         fields.insert("null_rows", rows(self.null_rows));
@@ -254,6 +277,8 @@ pub fn parse_input(data: &Value) -> Result<PlanInput, SpecError> {
     }
     let type_name = text("type");
     let codec = codec_for(type_name, scale_of(type_name, int("scale"))?)?;
+    let collate = fields.get("collate").and_then(Value::as_str);
+    check_collate(type_name, collate)?;
     let partitions = int("partitions").map_or(0, Int::saturating_i128);
     if !(1..=MAX_PARTITIONS).contains(&partitions) {
         return Err(fail(
@@ -299,25 +324,27 @@ pub fn parse_input(data: &Value) -> Result<PlanInput, SpecError> {
             format!("the total row count exceeds {INT64_MAX}"),
         ));
     }
+    let value_texts: Vec<&str> = mcv
+        .iter()
+        .filter_map(|entry| entry.get("value").and_then(Value::as_str))
+        .collect();
+    let bound_texts: Vec<&str> = histogram
+        .and_then(|h| h.get("bounds"))
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    let codec = codec.for_values(value_texts.iter().chain(&bound_texts).copied())?;
     let mut values = Vec::with_capacity(mcv.len());
-    for (entry, rows) in mcv.iter().zip(mcv_rows) {
-        let value = entry
-            .get("value")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+    for (value, rows) in value_texts.into_iter().zip(mcv_rows) {
         values.push((codec.parse(value)?, rows));
     }
     values.sort_unstable();
-    let bounds = match histogram
-        .and_then(|h| h.get("bounds"))
-        .and_then(Value::as_array)
-    {
-        Some(bounds) => bounds
-            .iter()
-            .map(|bound| codec.parse(bound.as_str().unwrap_or_default()))
-            .collect::<Result<Vec<_>, _>>()?,
-        None => Vec::new(),
-    };
+    let bounds = bound_texts
+        .into_iter()
+        .map(|bound| codec.parse(bound))
+        .collect::<Result<Vec<_>, _>>()?;
     check_values(&codec, &values, &bounds, histogram.is_some())?;
     Ok(PlanInput {
         column: column.to_owned(),
@@ -328,7 +355,18 @@ pub fn parse_input(data: &Value) -> Result<PlanInput, SpecError> {
         bounds,
         histogram_rows,
         source: fields.get("source").cloned().unwrap_or(Value::Null),
+        collate: collate.is_some(),
     })
+}
+
+/// Check the input's `collate`, which only `text` can have.
+fn check_collate(type_name: &str, collate: Option<&str>) -> Result<(), SpecError> {
+    let message = match collate {
+        Some(_) if type_name != "text" => format!("collate is only for text, not {type_name}"),
+        None | Some(BYTE_ORDER) => return Ok(()),
+        Some(_) => format!("collate must be '{BYTE_ORDER}', the order of the bytes"),
+    };
+    Err(fail(ErrorCode::UnsupportedType, message))
 }
 
 /// The scale to give `codec_for`. A scale beyond `i64` is refused here, with
@@ -358,8 +396,7 @@ fn check_values(
     bounds: &[i128],
     has_histogram: bool,
 ) -> Result<(), SpecError> {
-    // The values are in range, so their text cannot fail.
-    let text = |ordinal: i128| codec.text(ordinal).unwrap_or_default();
+    let text = |ordinal: i128| codec.shown(ordinal);
     if let Some(pair) = mcv.windows(2).find(|pair| pair[0].0 == pair[1].0) {
         return Err(fail(
             ErrorCode::DuplicateValue,
@@ -405,6 +442,9 @@ fn shape(data: &Value) -> Result<&Object, SpecError> {
     expect(fields, "null_rows", Kind::Integer)?;
     if fields.contains_key("scale") {
         expect(fields, "scale", Kind::Integer)?;
+    }
+    if fields.contains_key("collate") {
+        expect(fields, "collate", Kind::String)?;
     }
     let Some(mcv) = fields.get("mcv").and_then(Value::as_array) else {
         return Err(invalid_input("mcv must be a list"));

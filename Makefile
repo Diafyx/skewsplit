@@ -41,7 +41,7 @@ RUST_VERSION := $(shell sed -n 's/^version = "\(.*\)"$$/\1/p' rust/Cargo.toml)
 RUST_PACKAGE_FLAGS ?= --allow-dirty
 
 .PHONY: check check-all lint check-filters py-unit coverage packaging rust-package docs py-lowest \
-	py-integration spark-e2e pgjdbc pr-size pr-hygiene check-fixtures conformance py-conformance \
+	py-integration spark-e2e pgjdbc pgjdbc-key pr-size pr-hygiene check-fixtures conformance py-conformance \
 	rust-conformance differential property mutation rust-mutation links bench-core bench rust-lint rust-test rust-coverage \
 	rust-fuzz rust-msrv clean
 
@@ -302,7 +302,8 @@ bench-core:
 # checked before it takes the jar's name. With PGJDBC_DOWNLOAD=no, as ci.yml's
 # spark-e2e legs pass with the jar from its pgjdbc job, a missing jar is an
 # error instead of a request to Maven Central, which has refused some of many
-# parallel downloads. curl retries every error.
+# parallel downloads. curl retries every error. ci.yml's pgjdbc job and
+# bench.yml cache the jar under the name that make pgjdbc-key prints.
 PGJDBC_VERSION := 42.7.14
 PGJDBC_SHA256 := 73914527305a40cce504b0d3d90b23caf565136912d607ae8ae7c5895512332c
 PGJDBC_URL := https://repo1.maven.org/maven2/org/postgresql/postgresql/$(PGJDBC_VERSION)/postgresql-$(PGJDBC_VERSION).jar
@@ -317,6 +318,11 @@ pgjdbc:
 		mv $(PGJDBC_JAR).part $(PGJDBC_JAR); \
 	fi
 	echo "$(PGJDBC_SHA256)  $(PGJDBC_JAR)" | sha256sum --check --strict
+
+# Print the name of the driver's entry in the Actions cache. It changes with the
+# version and the hash, so a new driver never meets an old jar.
+pgjdbc-key:
+	@echo pgjdbc-$(PGJDBC_VERSION)-$(PGJDBC_SHA256)
 
 # The Spark benchmark (bench/README.md): build the skewed table, plan
 # skewsplit's predicates with the package in the project environment, read the

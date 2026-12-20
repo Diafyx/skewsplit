@@ -86,7 +86,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: bench/requirements.txt
@@ -95,6 +95,19 @@ jobs:
         run: |
           [[ -n "${JAVA_HOME_21_X64:-}" ]]
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      # A run asks Maven Central for the driver only when the cache has no entry
+      # for the pinned version and hash: it sometimes refuses a request with HTTP
+      # 429. There are no restore-keys, so another version never comes back, and
+      # make checks the hash of a cached jar too.
+      - id: driver
+        name: Name the JDBC driver's cache entry
+        run: |
+          key=$(make --no-print-directory pgjdbc-key)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .pgjdbc
+          key: ${{ steps.driver.outputs.key }}
       - run: make bench BENCH_ROWS="$BENCH_ROWS" BENCH_PARTITIONS="$BENCH_PARTITIONS" BENCH_RUNS="$BENCH_RUNS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

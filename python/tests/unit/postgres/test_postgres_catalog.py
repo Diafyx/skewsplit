@@ -137,7 +137,8 @@ def error_of(*results: object, table: str = 'sales."Orders"', column: str = "id"
         # A negative scale rounds to tens, hundreds and so on: the values are integers.
         (1700, numeric_typmod(5, -2), ("numeric", 0)),
         (1700, numeric_typmod(1000, -1000), ("numeric", 0)),
-        (1700, -1, None),
+        # No declared precision and scale: the planner finds the scale from the values.
+        (1700, -1, ("numeric", None)),
         (25, -1, ("text", None)),
         (1043, -1, ("text", None)),
         (1043, 24, ("text", None)),
@@ -252,16 +253,24 @@ def test_a_missing_column() -> None:
 
 
 @pytest.mark.parametrize(
-    ("type_oid", "typmod", "sql_type"), [(16, -1, "boolean"), (1700, -1, "numeric")]
+    ("type_oid", "typmod", "sql_type"),
+    [(16, -1, "boolean"), (1042, 7, "character(3)"), (1083, -1, "time without time zone")],
 )
 def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
     error = error_of(catalog_row(type_oid=type_oid, typmod=typmod, sql_type=sql_type))
     assert error.code == "unsupported_type"
     assert error.message == (
         f"column 'id' of sales.\"Orders\" is {sql_type}; skewsplit splits smallint, integer,"
-        " bigint, real, double precision, numeric with a declared scale, date, timestamp,"
-        " timestamp with time zone, uuid, and text and character varying in a UTF-8 database"
+        " bigint, real, double precision, numeric, date, timestamp, timestamp with time zone,"
+        " uuid, and text and character varying in a UTF-8 database"
     )
+
+
+def test_a_numeric_without_a_declared_scale_is_split_without_one() -> None:
+    row = catalog_row(type_oid=1700, typmod=-1, sql_type="numeric")
+    column = find_column(connect(row)[1], 'sales."Orders"', "id")
+    assert (column.type_name, column.scale, column.splittable) == ("numeric", None, True)
+    assert column.input_fields() == {"column": "id", "type": "numeric"}
 
 
 @pytest.mark.parametrize(
@@ -270,8 +279,8 @@ def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
         (16, -1, "boolean", ("boolean", None)),
         (2950, -1, "uuid", ("uuid", None)),
         (1042, 24, "character(20)", ("character(20)", None)),
-        (1700, -1, "numeric", ("numeric", None)),
         # A type the planner can split keeps its spec name and scale.
+        (1700, -1, "numeric", ("numeric", None)),
         (1700, numeric_typmod(10, 2), "numeric(10,2)", ("numeric", 2)),
         (23, -1, "integer", ("int4", None)),
     ],

@@ -471,12 +471,15 @@ however long they are.
 - **NULL rows** always get their own predicate. When they hold more than one
   partition's share, the plan warns `nulls_exceed_share`.
 - **Types.** Ranges split `smallint`, `integer`, `bigint`, `real`,
-  `double precision`, `numeric` with a declared scale, `date`, `timestamp`,
-  `timestamptz`, `uuid`, which they split on its full 128-bit value, and `text`
-  and `varchar` in a UTF-8 database ([Text columns](#text-columns)). Any other
-  type, such as `char(n)` or `citext`, and `numeric` without a scale, is the
-  error `unsupported_type`, unless you plan hash predicates with
-  `--method hash`, which work on any type.
+  `double precision`, `numeric`, `date`, `timestamp`, `timestamptz`, `uuid`,
+  which they split on its full 128-bit value, and `text` and `varchar` in a
+  UTF-8 database ([Text columns](#text-columns)). For a `numeric` without a
+  declared scale, the planner takes the most digits after the point among the
+  values it reads; when values are too large for that, it splits them by their
+  order alone, as for `text`
+  ([ADR 0009](docs/adr/0009-numeric-without-scale.md)). Any other type, such
+  as `char(n)` or `citext`, is the error `unsupported_type`, unless you plan
+  hash predicates with `--method hash`, which work on any type.
 - **Floats.** `NaN`, `Infinity` and `-Infinity` are left out of the estimates,
   with the warning `special_values_left_out`, as for `numeric`; the predicates
   still read their rows. Inside a histogram bucket the estimate spreads rows

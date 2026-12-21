@@ -39,6 +39,8 @@ def relid(conn: psycopg.Connection[Any], table: str) -> int:
         ("c_numeric", "numeric", 2),
         ("c_numeric_negative_scale", "numeric", 0),
         ("c_numeric_widest", "numeric", 1000),
+        # No declared scale: the planner finds it from the values.
+        ("c_numeric_unconstrained", "numeric", None),
         ("c_date", "date", None),
         ("c_timestamp", "timestamp", None),
         ("c_timestamp_ms", "timestamp", None),
@@ -71,7 +73,6 @@ def test_every_supported_type(
 @pytest.mark.parametrize(
     ("column", "sql_type"),
     [
-        ("c_numeric_unconstrained", "numeric"),
         ("c_char", "character(3)"),
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),
@@ -92,7 +93,6 @@ def test_unsupported_types(
 @pytest.mark.parametrize(
     ("column", "sql_type"),
     [
-        ("c_numeric_unconstrained", "numeric"),
         ("c_char", "character(3)"),
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),

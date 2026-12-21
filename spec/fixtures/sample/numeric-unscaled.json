@@ -1,0 +1,71 @@
+{
+  "description": "numeric without scale. NaN and Infinity have no ordinal: their 1 + 2 = 3 sampled rows of n = 9 scale to unestimated_rows = (2 x 3 x 100 + 9) / 18 = 33, with the warning special_values_left_out. S = 6 rows of ordinary values, written without the zeros at the end of their digits after the point: 1.50 is 1.5 and 0.250 is 0.25. 1.5 (3 rows) is common, with (2 x 3 x 100 + 9) / 18 = 33 rows. h = 3 (0.25, 2, 10.1), m = 2. H = 100 - 0 - 33 - 33 = 34.",
+  "input": {
+    "column": "c",
+    "type": "numeric",
+    "partitions": 4,
+    "rows_estimate": 100,
+    "sample_null_rows": 0,
+    "sample_values": [
+      {
+        "value": "NaN",
+        "rows": 1
+      },
+      {
+        "value": "1.50",
+        "rows": 3
+      },
+      {
+        "value": "Infinity",
+        "rows": 2
+      },
+      {
+        "value": "10.1",
+        "rows": 1
+      },
+      {
+        "value": "2",
+        "rows": 1
+      },
+      {
+        "value": "0.250",
+        "rows": 1
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "input": {
+      "column": "c",
+      "type": "numeric",
+      "partitions": 4,
+      "null_rows": 0,
+      "mcv": [
+        {
+          "value": "1.5",
+          "rows": 33
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "0.25",
+          "2",
+          "10.1"
+        ],
+        "rows": 34
+      },
+      "source": {
+        "statistics": "sample",
+        "rows_estimate": 100,
+        "sample_rows": 9,
+        "unestimated_rows": 33,
+        "warnings": [
+          {
+            "code": "special_values_left_out",
+            "rows": 33
+          }
+        ]
+      }
+    }
+  }
+}

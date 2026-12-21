@@ -1,0 +1,52 @@
+{
+  "description": "numeric without scale: as numeric-unscaled-limits.json, but the upper bound times 10 is 2^127, one above the largest signed 128-bit integer, so the ordinals are positions: the lower bound is 0 and the upper 1. The bucket's 200 rows lie between them; for the target 100, x_hi = 1 (G = 200) and x_lo = 0 (G = 0) are both 100 away, so x_hi wins the tie. G(1) = 200 is all the rows, not below G(+inf), so the split point is dropped: no value of the input lies between the bounds. One range, and the warning fewer_partitions.",
+  "input": {
+    "column": "big",
+    "type": "numeric",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "-17014118346046923173168730371588410572.8",
+        "17014118346046923173168730371588410572.8"
+      ],
+      "rows": 200
+    }
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "column": "big",
+    "type": "numeric",
+    "requested_partitions": 2,
+    "planned_partitions": 1,
+    "rows": {
+      "total": 200,
+      "null": 0,
+      "non_null": 200
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"big\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": null,
+        "sql": "\"big\" IS NOT NULL",
+        "estimated_rows": 200
+      }
+    ],
+    "skew_score": 2.0,
+    "warnings": [
+      {
+        "code": "fewer_partitions",
+        "requested": 2,
+        "planned": 1
+      }
+    ],
+    "source": null
+  }
+}

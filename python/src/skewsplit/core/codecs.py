@@ -3,9 +3,10 @@
 Every type the planner can split maps each value to an integer, its ordinal,
 so that the order of ordinals is the order of the values (spec section 2).
 The planner works on ordinals only; a codec reads values from PostgreSQL's
-text form and writes them back to text and to SQL literals. A ``text`` value's
-ordinal depends on the other texts of the input, so its codec is built from
-them, with :meth:`Codec.for_values`.
+text form and writes them back to text and to SQL literals. The ordinal of a
+``text`` value, or of a ``numeric`` without a declared scale, depends on the
+other values of the input, so its codec is built from them, with
+:meth:`Codec.for_values`.
 
 >>> from skewsplit.core.codecs import codec_for
 >>> codec = codec_for("date", None)
@@ -60,6 +61,14 @@ _UUID: Final = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 # A uuid's ordinal is its 128-bit number minus 2^127, so the ordinals run
 # from -2^127 to 2^127 - 1, the range of a signed 128-bit integer.
 _UUID_OFFSET: Final = 2**127
+# The ordinals of a numeric without a declared scale: those of a signed 128-bit
+# integer, whose largest has 39 digits.
+_INT128_MIN: Final = -(2**127)
+_INT128_MAX: Final = 2**127 - 1
+_INT128_DIGITS: Final = 39
+# The most digits PostgreSQL's numeric holds before and after the point.
+_NUMERIC_WHOLE_DIGITS: Final = 131072
+_NUMERIC_FRACTION_DIGITS: Final = 16383
 # Where the hyphens go: after 8, 12, 16 and 20 of the 32 hexadecimal digits.
 _UUID_GROUPS: Final = ((0, 8), (8, 12), (12, 16), (16, 20), (20, 32))
 # A float as PostgreSQL prints it: digits, maybe a fraction, maybe an exponent.
@@ -93,14 +102,16 @@ class Codec(ABC):
         self.max_ordinal = max_ordinal
         self._form = form
 
-    def for_values(self, texts: Iterable[str]) -> Codec:  # noqa: ARG002 -- TextCodec uses them
+    def for_values(self, texts: Iterable[str]) -> Codec:  # noqa: ARG002 -- subclasses use them
         """Return the codec for an input that holds these values.
 
-        Only ``text`` has ordinals that depend on the input; the codec of any
-        other type is returned as it is, and does not read the values.
+        Only ``text`` and ``numeric`` without a scale have ordinals that depend
+        on the input; the codec of any other type is returned as it is, and does
+        not read the values.
 
         Raises:
-            SpecError: ``invalid_value`` for the first value that is not text.
+            SpecError: ``invalid_value`` for the first value that is not in the
+                type's form.
         """
         return self
 
@@ -222,6 +233,114 @@ class NumericCodec(Codec):
         whole, fraction = divmod(abs(ordinal), 10**self.scale)
         sign = "-" if ordinal < 0 else ""
         return f"{sign}{whole}.{fraction:0{self.scale}d}"
+
+
+class UnscaledNumericCodec(Codec):
+    """``numeric`` without a declared scale, for an input that holds some values.
+
+    The input scale is the most digits after the point among the values, without
+    the zeros at the end of those digits. The ordinal is the value times
+    10^(input scale) when every value then fits in a signed 128-bit integer, and
+    otherwise the value's position among the distinct values, as for ``text``
+    (spec section 2, ADR 0009). Either way, a value's output form leaves out
+    the zeros at the end of its digits after the point, so it does not depend
+    on the other values.
+    """
+
+    def __init__(self, texts: Iterable[str] = ()) -> None:
+        """Create the codec for an input that holds ``texts``, in any order."""
+        form = (
+            f"a number such as 12.5 or -7, with at most {_NUMERIC_WHOLE_DIGITS} digits "
+            f"before the point and {_NUMERIC_FRACTION_DIGITS} after it"
+        )
+        super().__init__("numeric", _INT128_MIN, _INT128_MAX, form)
+        values = {self.canonical(text) for text in texts}
+        self._input_scale = max((len(value.partition(".")[2]) for value in values), default=0)
+        # None while the ordinals are the values times 10^(input scale).
+        self._values: list[str] | None = None
+        if any(self._scaled(value) is None for value in values):
+            # Canonical texts of equal values are equal, so a set holds each value once.
+            self._values = sorted(values, key=Decimal)
+            self._positions = {value: position for position, value in enumerate(self._values)}
+            self.min_ordinal, self.max_ordinal = 0, len(self._values) - 1
+
+    def for_values(self, texts: Iterable[str]) -> Codec:
+        """Return the codec for an input that holds these values."""
+        return UnscaledNumericCodec(texts)
+
+    def canonical(self, text: str) -> str:
+        """Return the value without the zeros at the end of its digits after the point.
+
+        It need not be one of the codec's values.
+
+        Raises:
+            SpecError: ``invalid_value`` if the text is not in the form.
+        """
+        value = _unscaled_canonical(text)
+        if value is None:
+            raise self._invalid(text)
+        return value
+
+    def _scaled(self, value: str) -> int | None:
+        """Return a canonical value times 10^(input scale), or None if that does not fit."""
+        number, _, fraction = value.lstrip("-").partition(".")
+        zeros = self._input_scale - len(fraction)
+        digits = (number + fraction).lstrip("0")
+        if zeros < 0:
+            return None
+        if not digits:
+            return 0
+        if len(digits) + zeros > _INT128_DIGITS:
+            return None
+        ordinal = int(digits) * 10**zeros
+        ordinal = -ordinal if value.startswith("-") else ordinal
+        return ordinal if _INT128_MIN <= ordinal <= _INT128_MAX else None
+
+    def _parse(self, text: str) -> int | None:
+        value = _unscaled_canonical(text)
+        if value is None:
+            return None
+        # A value that is not among the input's, or that has more digits after
+        # the point than the input scale, is out of range.
+        if self._values is not None:
+            return self._positions.get(value, len(self._values))
+        ordinal = self._scaled(value)
+        return _INT128_MAX + 1 if ordinal is None else ordinal
+
+    def _format(self, ordinal: int) -> str:
+        if self._values is not None:
+            return self._values[ordinal]
+        sign = "-" if ordinal < 0 else ""
+        digits = str(abs(ordinal))
+        if not self._input_scale:
+            return sign + digits
+        digits = digits.rjust(self._input_scale + 1, "0")
+        number, fraction = digits[: -self._input_scale], digits[-self._input_scale :].rstrip("0")
+        return f"{sign}{number}.{fraction}" if fraction else f"{sign}{number}"
+
+    def _out_of_range(self, what: str) -> SpecError:
+        if self._values is None:
+            return super()._out_of_range(what)
+        message = f"{what} is not among the {len(self._values)} distinct values of the input"
+        return SpecError("value_out_of_range", message)
+
+
+def _unscaled_canonical(text: str) -> str | None:
+    """Return a ``numeric`` value without the zeros at the end of its fraction, or None.
+
+    None if the text is not in the form: a negative zero, or more digits than
+    PostgreSQL's ``numeric`` holds, is not.
+    """
+    match = _NUMERIC.fullmatch(text)
+    if not match:
+        return None
+    sign, number, fraction = match.group(1), match.group(2), match.group(3) or ""
+    if len(number) > _NUMERIC_WHOLE_DIGITS or len(fraction) > _NUMERIC_FRACTION_DIGITS:
+        return None
+    fraction = fraction.rstrip("0")
+    if sign and number == "0" and not fraction:
+        return None
+    return f"{sign}{number}.{fraction}" if fraction else f"{sign}{number}"
 
 
 class DateCodec(Codec):
@@ -578,18 +697,17 @@ def _unsupported_type(message: str) -> SpecError:
 def codec_for(type_name: str, scale: int | None) -> Codec:
     """Return the codec for a column type and, for ``numeric`` only, its scale.
 
-    The codec of ``text`` knows no texts yet: :meth:`Codec.for_values` gives
-    the one for an input.
+    The codecs of ``text`` and of ``numeric`` without a scale know no values
+    yet: :meth:`Codec.for_values` gives the one for an input.
 
     Raises:
         SpecError: ``unsupported_type`` if the type is not supported, ``scale``
-            is missing for ``numeric`` or given for another type, or ``scale``
-            is outside 0 to 1000.
+            is given for a type other than ``numeric``, or ``scale`` is outside
+            0 to 1000.
     """
     if type_name == "numeric":
         if scale is None:
-            message = "numeric needs its declared scale; unconstrained numeric is not supported"
-            raise _unsupported_type(message)
+            return UnscaledNumericCodec()
         if not 0 <= scale <= MAX_SCALE:
             message = f"numeric scale {scale} is outside 0 to {MAX_SCALE}"
             raise _unsupported_type(message)

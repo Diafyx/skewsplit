@@ -6,7 +6,7 @@
     "scale": 2
   },
   "expected": {
-    "spec_version": "1.4",
+    "spec_version": "1.5",
     "values": [
       "1.50",
       "2.25",

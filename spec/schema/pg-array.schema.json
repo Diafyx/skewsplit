@@ -20,9 +20,8 @@
         "scale": {"type": "integer", "minimum": 0, "maximum": 1000}
       },
       "additionalProperties": false,
-      "if": {"properties": {"type": {"const": "numeric"}}},
-      "then": {"required": ["scale"]},
-      "else": {"not": {"required": ["scale"]}}
+      "if": {"required": ["scale"]},
+      "then": {"properties": {"type": {"const": "numeric"}}}
     },
     "expected": {
       "oneOf": [
@@ -30,7 +29,7 @@
           "type": "object",
           "required": ["spec_version", "values"],
           "properties": {
-            "spec_version": {"const": "1.4"},
+            "spec_version": {"const": "1.5"},
             "values": {"type": "array", "items": {"type": "string"}}
           },
           "additionalProperties": false
@@ -39,7 +38,7 @@
           "type": "object",
           "required": ["spec_version", "error"],
           "properties": {
-            "spec_version": {"const": "1.4"},
+            "spec_version": {"const": "1.5"},
             "error": {
               "type": "object",
               "required": ["code"],

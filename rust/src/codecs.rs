@@ -7,8 +7,9 @@
 //! Ordinals are `i128`. A `uuid` ordinal is its 128-bit number minus 2^127,
 //! so `uuid` ordinals fill the whole range of `i128`. A `float4` or `float8`
 //! ordinal is the finite value's sign and magnitude bits. A `text` ordinal is
-//! the text's position among the texts of the input, so its codec is built
-//! from them, with [`Codec::for_values`].
+//! the text's position among the texts of the input, and a `numeric` without
+//! a declared scale has ordinals from the input's values too, so their codecs
+//! are built from those values, with [`Codec::for_values`].
 //!
 //! ```
 //! use skewsplit::codecs::codec_for;
@@ -19,8 +20,10 @@
 //! # Ok::<(), skewsplit::SpecError>(())
 //! ```
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::iter::repeat_n;
 
 use crate::error::{ErrorCode, SpecError};
 
@@ -47,6 +50,11 @@ pub const TYPE_NAMES: [&str; 11] = [
 
 // The largest int64 has 19 digits, so a value with more is out of range.
 const MAX_DIGITS: usize = 19;
+// The largest i128 has 39 digits.
+const I128_DIGITS: usize = 39;
+// The most digits PostgreSQL's numeric holds before and after the point.
+const NUMERIC_WHOLE_DIGITS: usize = 131_072;
+const NUMERIC_FRACTION_DIGITS: usize = 16_383;
 // How much of a value an error message quotes, in characters.
 const SHOWN_CHARS: usize = 40;
 const US_PER_SECOND: i128 = 1_000_000;
@@ -82,6 +90,8 @@ enum Kind {
     Integer,
     /// `numeric` with this scale: the ordinal is the value times 10^scale.
     Numeric(u32),
+    /// `numeric` without a declared scale.
+    Unscaled(Unscaled),
     /// `date`: days since 1970-01-01.
     Date,
     /// `timestamp` and `timestamptz`: microseconds since 1970-01-01 (UTC),
@@ -97,6 +107,20 @@ enum Kind {
     Text(Vec<String>),
 }
 
+/// The ordinals of a `numeric` without a declared scale (spec section 2,
+/// ADR 0009).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Unscaled {
+    /// The value times 10^(input scale): the most digits after the point
+    /// among the input's values, without the zeros at the end of those
+    /// digits.
+    Scaled(u32),
+    /// The position among the input's distinct values, which are here in
+    /// numeric order and in their output form, because a value times
+    /// 10^(input scale) does not fit in an `i128`.
+    Positions(Vec<String>),
+}
+
 /// The conversions for one column type.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Codec {
@@ -108,19 +132,17 @@ pub struct Codec {
 
 /// Return the codec for a column type and, for `numeric` only, its scale.
 ///
-/// The codec of `text` knows no texts yet: [`Codec::for_values`] gives the one
-/// for an input.
+/// The codecs of `text` and of `numeric` without a scale know no values yet:
+/// [`Codec::for_values`] gives the one for an input.
 ///
 /// # Errors
 ///
-/// `unsupported_type` if the type is not supported, `scale` is missing for
-/// `numeric` or given for another type, or `scale` is outside 0 to 1000.
+/// `unsupported_type` if the type is not supported, `scale` is given for a
+/// type other than `numeric`, or `scale` is outside 0 to 1000.
 pub fn codec_for(type_name: &str, scale: Option<i64>) -> Result<Codec, SpecError> {
     if type_name == "numeric" {
         let Some(scale) = scale else {
-            return Err(unsupported_type(
-                "numeric needs its declared scale; unconstrained numeric is not supported",
-            ));
+            return Ok(Codec::unscaled(Unscaled::Scaled(0), i128::MIN, i128::MAX));
         };
         return match u32::try_from(scale) {
             Ok(scale) if scale <= MAX_SCALE => Ok(Codec::new(
@@ -206,12 +228,24 @@ impl Codec {
         Self::new("text", Kind::Text(texts), 0, count - 1)
     }
 
+    /// `numeric` without a declared scale, with these ordinals and limits.
+    fn unscaled(unscaled: Unscaled, min_ordinal: i128, max_ordinal: i128) -> Self {
+        Self::new(
+            "numeric",
+            Kind::Unscaled(unscaled),
+            min_ordinal,
+            max_ordinal,
+        )
+    }
+
     /// The codec for an input that holds these values.
     ///
-    /// Only `text` has ordinals that depend on the input: a text's ordinal is
-    /// its position among the distinct texts, in the order of their bytes. The
-    /// codec of any other type is returned as it is, and does not read the
-    /// values.
+    /// Only `text` and `numeric` without a scale have ordinals that depend on
+    /// the input. A text's ordinal is its position among the distinct texts,
+    /// in the order of their bytes. A `numeric`'s is the value times
+    /// 10^(input scale), or its position among the distinct values when a
+    /// value does not fit in an `i128` that way. The codec of any other type
+    /// is returned as it is, and does not read the values.
     ///
     /// ```
     /// use skewsplit::codecs::codec_for;
@@ -224,11 +258,14 @@ impl Codec {
     ///
     /// # Errors
     ///
-    /// `invalid_value` for the first value that is not text.
+    /// `invalid_value` for the first value that is not in the type's form.
     pub fn for_values<'a>(
         &self,
         values: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, SpecError> {
+        if matches!(self.kind, Kind::Unscaled(_)) {
+            return self.for_numeric_values(values);
+        }
         if !matches!(self.kind, Kind::Text(_)) {
             return Ok(self.clone());
         }
@@ -238,6 +275,44 @@ impl Codec {
             .map(|text| self.canonical(text))
             .collect::<Result<BTreeSet<String>, SpecError>>()?;
         Ok(Self::texts(texts.into_iter().collect()))
+    }
+
+    /// The codec of a `numeric` without a scale, for an input with these values.
+    fn for_numeric_values<'a>(
+        &self,
+        values: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Self, SpecError> {
+        // Equal values have equal output forms, so a set holds each value once.
+        let values = values
+            .into_iter()
+            .map(|text| self.canonical(text))
+            .collect::<Result<BTreeSet<String>, SpecError>>()?;
+        let scale = values
+            .iter()
+            .map(|value| {
+                value
+                    .split_once('.')
+                    .map_or(0, |(_, fraction)| fraction.len())
+            })
+            .max()
+            .unwrap_or(0);
+        // At most NUMERIC_FRACTION_DIGITS, so it fits.
+        let scale = u32::try_from(scale).unwrap_or(u32::MAX);
+        if values
+            .iter()
+            .all(|value| scaled_ordinal(value, scale).is_some())
+        {
+            return Ok(Self::unscaled(
+                Unscaled::Scaled(scale),
+                i128::MIN,
+                i128::MAX,
+            ));
+        }
+        let mut values: Vec<String> = values.into_iter().collect();
+        values.sort_by(|a, b| numeric_order(a, b));
+        // A Vec never has more elements than an i128 can count.
+        let count = i128::try_from(values.len()).unwrap_or(i128::MAX);
+        Ok(Self::unscaled(Unscaled::Positions(values), 0, count - 1))
     }
 
     /// The PostgreSQL type name used in the input and in casts.
@@ -290,6 +365,11 @@ impl Codec {
     /// `value_out_of_range` if its ordinal is outside the type's range.
     pub fn parse(&self, text: &str) -> Result<i128, SpecError> {
         let Some(ordinal) = self.ordinal_of(text) else {
+            // The ordinals of a numeric with the input scale fill the whole
+            // i128, so a value in the form that has none is beyond them.
+            if matches!(self.kind, Kind::Unscaled(_)) && unscaled_canonical(text).is_some() {
+                return Err(self.out_of_range(&shown(text)));
+            }
             return Err(self.invalid(text));
         };
         if !self.contains(ordinal) {
@@ -300,13 +380,18 @@ impl Codec {
 
     /// Return a value in its output form, as [`text`](Self::text) writes it.
     /// A `text` value is its own output form, and need not be one of the
-    /// codec's texts.
+    /// codec's texts. A `numeric` without a scale leaves out the zeros at the
+    /// end of its digits after the point, and need not be one of the codec's
+    /// values either.
     ///
     /// # Errors
     ///
     /// As [`parse`](Self::parse) if the value is not in the type's text form
     /// or range.
     pub fn canonical(&self, text: &str) -> Result<String, SpecError> {
+        if matches!(self.kind, Kind::Unscaled(_)) {
+            return unscaled_canonical(text).ok_or_else(|| self.invalid(text));
+        }
         if !matches!(self.kind, Kind::Text(_)) {
             return self.text(self.parse(text)?);
         }
@@ -349,7 +434,7 @@ impl Codec {
     pub fn literal(&self, ordinal: i128) -> Result<String, SpecError> {
         let text = self.text(ordinal)?;
         Ok(match self.kind {
-            Kind::Integer | Kind::Numeric(_) => text,
+            Kind::Integer | Kind::Numeric(_) | Kind::Unscaled(_) => text,
             // A bare `0.1` is a `numeric`, which PostgreSQL compares with a
             // `float4` column as `float8`, where 0.1 is a different value.
             Kind::Date | Kind::Timestamp(_) | Kind::Uuid | Kind::Float(_) => {
@@ -368,6 +453,22 @@ impl Codec {
         match self.kind {
             Kind::Integer => integer_ordinal(text),
             Kind::Numeric(scale) => numeric_ordinal(text, scale),
+            // None also for a value with more digits after the point than
+            // the input scale, or beyond the i128.
+            Kind::Unscaled(Unscaled::Scaled(scale)) => {
+                scaled_ordinal(&unscaled_canonical(text)?, scale)
+            }
+            // A value that is not in the input is out of range.
+            Kind::Unscaled(Unscaled::Positions(ref values)) => {
+                let value = unscaled_canonical(text)?;
+                Some(
+                    values
+                        .binary_search_by(|known| numeric_order(known, &value))
+                        .map_or(self.max_ordinal + 1, |position| {
+                            i128::try_from(position).unwrap_or(i128::MAX)
+                        }),
+                )
+            }
             Kind::Date => date_ordinal(text.as_bytes()),
             Kind::Timestamp(suffix) => timestamp_ordinal(text.strip_suffix(suffix)?.as_bytes()),
             Kind::Uuid => uuid_ordinal(text.as_bytes()),
@@ -388,6 +489,12 @@ impl Codec {
         match self.kind {
             Kind::Integer => ordinal.to_string(),
             Kind::Numeric(scale) => numeric_text(ordinal, scale),
+            Kind::Unscaled(Unscaled::Scaled(scale)) => unscaled_text(ordinal, scale),
+            Kind::Unscaled(Unscaled::Positions(ref values)) => usize::try_from(ordinal)
+                .ok()
+                .and_then(|position| values.get(position))
+                .cloned()
+                .unwrap_or_default(),
             Kind::Date => date_text(ordinal),
             Kind::Timestamp(suffix) => timestamp_text(ordinal) + suffix,
             Kind::Uuid => uuid_text(ordinal),
@@ -407,6 +514,10 @@ impl Codec {
             Kind::Numeric(scale) => {
                 format!("a number with at most {scale} digits after the point, such as 12.5")
             }
+            Kind::Unscaled(_) => format!(
+                "a number such as 12.5 or -7, with at most {NUMERIC_WHOLE_DIGITS} digits \
+                 before the point and {NUMERIC_FRACTION_DIGITS} after it"
+            ),
             Kind::Date => "a calendar date such as 2026-11-18".to_owned(),
             Kind::Timestamp(suffix) => {
                 format!("a timestamp such as 2026-11-18 15:30:00.25{suffix}")
@@ -447,6 +558,11 @@ impl Codec {
         if let Kind::Text(texts) = &self.kind {
             let count = texts.len();
             let message = format!("{what} is not among the {count} distinct texts of the input");
+            return SpecError::new(ErrorCode::ValueOutOfRange, message);
+        }
+        if let Kind::Unscaled(Unscaled::Positions(values)) = &self.kind {
+            let count = values.len();
+            let message = format!("{what} is not among the {count} distinct values of the input");
             return SpecError::new(ErrorCode::ValueOutOfRange, message);
         }
         let low = self.format(self.min_ordinal);
@@ -525,6 +641,110 @@ fn numeric_ordinal(text: &str, scale: u32) -> Option<i128> {
     }
     let value = number(digits.as_bytes());
     Some(if negative { -value } else { value })
+}
+
+/// A `numeric` without a scale in its output form, without the zeros at the
+/// end of its digits after the point, or `None` if the text is not in the
+/// form: `-?(0|[1-9][0-9]*)(\.[0-9]+)?` with at most PostgreSQL's digits, and
+/// not a negative zero.
+fn unscaled_canonical(text: &str) -> Option<String> {
+    let (negative, unsigned) = sign(text);
+    let (whole, fraction) = match unsigned.split_once('.') {
+        Some((whole, fraction)) if is_digits(fraction.as_bytes()) => (whole, fraction),
+        Some(_) => return None,
+        None => (unsigned, ""),
+    };
+    if !is_whole(whole)
+        || whole.len() > NUMERIC_WHOLE_DIGITS
+        || fraction.len() > NUMERIC_FRACTION_DIGITS
+    {
+        return None;
+    }
+    let fraction = fraction.trim_end_matches('0');
+    if negative && whole == "0" && fraction.is_empty() {
+        return None;
+    }
+    let sign = if negative { "-" } else { "" };
+    Some(if fraction.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{fraction}")
+    })
+}
+
+/// A value in output form times 10^scale, or `None` if it has more digits
+/// after the point than `scale` or the result does not fit in an `i128`.
+fn scaled_ordinal(value: &str, scale: u32) -> Option<i128> {
+    let (negative, unsigned) = sign(value);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let zeros = (scale as usize).checked_sub(fraction.len())?;
+    let digits = format!("{whole}{fraction}");
+    let digits = digits.trim_start_matches('0');
+    if digits.is_empty() {
+        return Some(0);
+    }
+    if digits.len() + zeros > I128_DIGITS {
+        return None;
+    }
+    // Count down from 0, so that -2^127, which has no positive in an i128,
+    // fits too.
+    let mut ordinal: i128 = 0;
+    for digit in digits.bytes().chain(repeat_n(b'0', zeros)) {
+        ordinal = ordinal
+            .checked_mul(10)?
+            .checked_sub(i128::from(digit - b'0'))?;
+    }
+    if negative {
+        Some(ordinal)
+    } else {
+        ordinal.checked_neg()
+    }
+}
+
+/// The text of an ordinal of a `numeric` with this input scale, without the
+/// zeros at the end of its digits after the point.
+fn unscaled_text(ordinal: i128, scale: u32) -> String {
+    let sign = if ordinal < 0 { "-" } else { "" };
+    let digits = ordinal.unsigned_abs().to_string();
+    let scale = scale as usize;
+    if scale == 0 {
+        return format!("{sign}{digits}");
+    }
+    let digits = format!("{digits:0>width$}", width = scale + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - scale);
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.is_empty() {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.{fraction}")
+    }
+}
+
+/// The order of two `numeric` values in output form. Their digits before the
+/// point have no leading zeros, and those after it no zeros at the end, so
+/// more digits before the point is larger, and otherwise the digits compare
+/// as text.
+fn numeric_order(a: &str, b: &str) -> Ordering {
+    let magnitude = |a: &str, b: &str| {
+        let (a_whole, a_fraction) = a.split_once('.').unwrap_or((a, ""));
+        let (b_whole, b_fraction) = b.split_once('.').unwrap_or((b, ""));
+        a_whole
+            .len()
+            .cmp(&b_whole.len())
+            .then_with(|| a_whole.cmp(b_whole))
+            .then_with(|| a_fraction.cmp(b_fraction))
+    };
+    match (sign(a), sign(b)) {
+        ((false, a), (false, b)) => magnitude(a, b),
+        ((true, a), (true, b)) => magnitude(b, a),
+        ((negative, _), _) => {
+            if negative {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        }
+    }
 }
 
 /// `YYYY-MM-DD`, a real date in the proleptic Gregorian calendar.

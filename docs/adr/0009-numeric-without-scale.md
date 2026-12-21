@@ -104,10 +104,13 @@ integer, and with positions otherwise.
   could change the plan of an input that is valid today, which section 11
   counts as a major change.
 - Without a declared scale, a value may have any number of digits after the
-  point. Output values have exactly the input scale's digits after the point
-  with scaled ordinals. With positions, they are written without trailing
-  zeros after the point, and without the point when nothing follows it, so
-  two equal values have one form.
+  point. Output values are written without trailing zeros after the point,
+  and without the point when nothing follows it, with either kind of
+  ordinal, so two equal values have one form. (The first version of this
+  record wrote values with scaled ordinals with exactly the input scale's
+  digits. The spec of #192 chose the shorter form, because then a value's
+  text does not depend on the other values: the sample conversion writes
+  values from one set of values that the planner then reads as another.)
 - Sections 13, 14 and 15 read these values as they read a declared
   `numeric`, with the same special values.
 - The adapter accepts `numeric` columns whose type modifier is -1 and gives

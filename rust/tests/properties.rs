@@ -499,18 +499,162 @@ proptest! {
     }
 }
 
+/// A `numeric` text, maybe with zeros at the end of its fraction, never a
+/// negative zero; short and long, so that some inputs fit in 128-bit ordinals
+/// and some need positions.
+fn numerals() -> impl Strategy<Value = String> {
+    let wholes = prop_oneof![
+        (0..=1000_u32).prop_map(|n| n.to_string()),
+        "[1-9][0-9]{0,45}"
+    ];
+    let fractions = prop_oneof!["[0-9]{0,3}", "[0-9]{0,40}"];
+    (any::<bool>(), wholes, fractions).prop_map(|(negative, whole, fraction)| {
+        let text = if fraction.is_empty() {
+            whole
+        } else {
+            format!("{whole}.{fraction}")
+        };
+        let zero = text.bytes().all(|byte| matches!(byte, b'0' | b'.'));
+        if negative && !zero {
+            format!("-{text}")
+        } else {
+            text
+        }
+    })
+}
+
+/// The order of two numeric texts, from their digits padded to the same
+/// widths, so it shares no code with the crate's order.
+fn decimal_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let split = |text: &str| {
+        let (negative, unsigned) = text
+            .strip_prefix('-')
+            .map_or((false, text), |rest| (true, rest));
+        let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+        (negative, whole.to_owned(), fraction.to_owned())
+    };
+    let ((a_negative, a_whole, a_fraction), (b_negative, b_whole, b_fraction)) =
+        (split(a), split(b));
+    let (whole, fraction) = (
+        a_whole.len().max(b_whole.len()),
+        a_fraction.len().max(b_fraction.len()),
+    );
+    let digits = |w: &str, f: &str| format!("{w:0>whole$}{f:0<fraction$}");
+    let (a_digits, b_digits) = (digits(&a_whole, &a_fraction), digits(&b_whole, &b_fraction));
+    let a_zero = a_digits.bytes().all(|byte| byte == b'0');
+    let b_zero = b_digits.bytes().all(|byte| byte == b'0');
+    let a_sign = if a_zero {
+        0
+    } else if a_negative {
+        -1
+    } else {
+        1
+    };
+    let b_sign = if b_zero {
+        0
+    } else if b_negative {
+        -1
+    } else {
+        1
+    };
+    a_sign.cmp(&b_sign).then_with(|| {
+        let order = a_digits.cmp(&b_digits);
+        if a_sign < 0 { order.reverse() } else { order }
+    })
+}
+
+/// Whether a numeric text matches a predicate, comparing exact values.
+fn numeric_matches(predicate: &Predicate, value: &str) -> bool {
+    use std::cmp::Ordering::{Greater, Less};
+    match &predicate.kind {
+        Kind::Null | Kind::Hash(_) => false,
+        Kind::Value(known) => decimal_order(value, known).is_eq(),
+        Kind::Range { lower, upper } => {
+            lower.as_ref().is_none_or(|bound| match bound.op {
+                Op::AtLeast => decimal_order(value, &bound.value) != Less,
+                _ => decimal_order(value, &bound.value) == Greater,
+            }) && upper
+                .as_ref()
+                .is_none_or(|bound| decimal_order(value, &bound.value) == Less)
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    // Also the values the input does not have, or has fewer digits for (spec
+    // sections 2 and 6).
+    #[test]
+    fn every_numeric_without_a_scale_matches_exactly_one_predicate(
+        texts in vec(numerals(), 0..=12),
+        others in vec(numerals(), 0..=6),
+        partitions in 1..=12_i128,
+    ) {
+        let mut distinct: Vec<&String> = Vec::new();
+        for text in &texts {
+            if !distinct.iter().any(|known| decimal_order(known, text).is_eq()) {
+                distinct.push(text);
+            }
+        }
+        distinct.sort_by(|a, b| decimal_order(a, b));
+        let bounds: Vec<&String> = if distinct.len() > 2 { distinct.iter().copied().step_by(2).collect() } else { Vec::new() };
+        let mcv = distinct
+            .iter()
+            .filter(|value| !bounds.contains(value))
+            .map(|value| sample_entry(value, 7))
+            .collect();
+        let histogram = if bounds.is_empty() {
+            Value::Null
+        } else {
+            object([
+                ("bounds", Value::Array(bounds.iter().map(|bound| Value::from(bound.as_str())).collect())),
+                ("rows", Value::from(100)),
+            ])
+        };
+        let input = object([
+            ("column", Value::from("c")),
+            ("type", Value::from("numeric")),
+            ("partitions", Value::from(partitions)),
+            ("null_rows", Value::from(0)),
+            ("mcv", Value::Array(mcv)),
+            ("histogram", histogram),
+        ]);
+        let result = plan(&input).unwrap();
+        let scale = texts
+            .iter()
+            .map(|text| text.split_once('.').map_or(0, |(_, fraction)| fraction.trim_end_matches('0').len()))
+            .max()
+            .unwrap_or(0);
+        for part in &result.parts {
+            if let Kind::Range { lower, upper } = &part.kind {
+                for bound in [lower, upper].into_iter().flatten() {
+                    // The shortest form, with no more digits after the point than the input scale.
+                    let fraction = bound.value.split_once('.').map_or("", |(_, fraction)| fraction);
+                    prop_assert!(!fraction.ends_with('0') && fraction.len() <= scale, "{}", part.sql);
+                }
+            }
+        }
+        for value in texts.iter().chain(&others) {
+            let hits = result.parts.iter().filter(|part| numeric_matches(part, value)).count();
+            prop_assert_eq!(hits, 1, "{:?}", value);
+        }
+    }
+}
+
 // Array text (spec section 12).
 
 /// The characters PostgreSQL quotes an element for.
 const SPECIAL: [char; 11] = [
     '{', '}', ',', '"', '\\', ' ', '\t', '\n', '\r', '\x0b', '\x0c',
 ];
-const ARRAY_TYPES: [(&str, Option<i64>); 12] = [
+const ARRAY_TYPES: [(&str, Option<i64>); 13] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
     ("numeric", Some(2)),
     ("numeric", Some(0)),
+    ("numeric", None),
     ("date", None),
     ("timestamp", None),
     ("timestamptz", None),
@@ -596,7 +740,9 @@ proptest! {
         fractions in vec(any::<u128>(), 0..=MAX_ITEMS),
         lower in lowers(),
     ) {
-        let codec = array_codec(index).for_values(TEXTS).unwrap();
+        let codec = array_codec(index);
+        // For text, a codec that knows every text of TEXTS.
+        let codec = if codec.type_name() == "text" { codec.for_values(TEXTS).unwrap() } else { codec };
         let (min, max) = (codec.min_ordinal(), codec.max_ordinal());
         // uuid has 2^128 ordinals, one more than a u128 holds: then every
         // drawn number is an offset.

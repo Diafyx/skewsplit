@@ -15,12 +15,13 @@ use skewsplit::codecs::codec_for;
 use skewsplit::error::ErrorCode;
 use skewsplit::pgarray::{parse_array, parse_values};
 
-const TYPES: [(&str, Option<i64>); 12] = [
+const TYPES: [(&str, Option<i64>); 13] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
     ("numeric", Some(2)),
     ("numeric", Some(0)),
+    ("numeric", None),
     ("date", None),
     ("timestamp", None),
     ("timestamptz", None),

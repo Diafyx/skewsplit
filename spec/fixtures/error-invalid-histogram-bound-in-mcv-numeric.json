@@ -1,0 +1,29 @@
+{
+  "description": "numeric without scale: the bound 2.0 equals the common value 2.",
+  "input": {
+    "column": "amount",
+    "type": "numeric",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "2",
+        "rows": 10
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "1",
+        "2.0",
+        "3"
+      ],
+      "rows": 20
+    }
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "error": {
+      "code": "invalid_histogram"
+    }
+  }
+}

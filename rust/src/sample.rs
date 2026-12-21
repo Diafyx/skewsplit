@@ -65,10 +65,12 @@ pub fn from_sample(data: &Value) -> Result<Value, SpecError> {
         .and_then(Value::as_array)
         .unwrap_or_default();
     let (total, nulls, size) = counts(fields, entries)?;
+    let special = codec.special_values();
     let codec = codec.for_values(
         entries
             .iter()
-            .filter_map(|entry| entry.get("value").and_then(Value::as_str)),
+            .filter_map(|entry| entry.get("value").and_then(Value::as_str))
+            .filter(|value| !special.contains(value)),
     )?;
     let (values, special_rows) = read_values(&codec, entries)?;
 

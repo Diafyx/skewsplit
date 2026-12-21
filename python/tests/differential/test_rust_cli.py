@@ -166,13 +166,26 @@ def sources(draw: st.DrawFn) -> object:
 
 columns = st.sampled_from(COLUMNS) | text
 partition_counts = st.integers(1, 12) | st.integers(1, 10000)
+# Values of a numeric without a declared scale, short and long, so that the
+# ordinals of some inputs fit in 128 bits and those of others are positions.
+numeric_values = st.builds(
+    lambda negative, whole, fraction: (
+        ("-" if negative and (whole or fraction.strip("0")) else "")
+        + str(whole)
+        + (f".{fraction}" if fraction else "")
+    ),
+    st.booleans(),
+    st.integers(0, 1000) | st.integers(0, 10**45),
+    st.text("0123456789", max_size=3) | st.text("0123456789", max_size=40),
+)
 
 
 def column_and_type(draw: st.DrawFn) -> tuple[dict[str, Any], Codec]:
     """The column, type and scale of an input of section 1, 13 or 14, and the type's codec."""
     # text weighs three times as much as another type: its values are free-form.
     type_name = draw(st.sampled_from((*TYPES, "text", "text")))
-    scales = st.integers(0, 3) | st.sampled_from([18, 1000])
+    # None is a numeric without a declared scale.
+    scales = st.integers(0, 3) | st.sampled_from([18, 1000]) | st.none()
     scale = draw(scales) if type_name == "numeric" else None
     data: dict[str, Any] = {"column": draw(columns), "type": type_name}
     if scale is not None:
@@ -180,6 +193,8 @@ def column_and_type(draw: st.DrawFn) -> tuple[dict[str, Any], Codec]:
     codec = codec_for(type_name, scale)
     if type_name == "text":
         codec = codec.for_values(draw(st.sets(text_values, min_size=12, max_size=40)))
+    elif type_name == "numeric" and scale is None:
+        codec = codec.for_values(draw(st.sets(numeric_values, min_size=12, max_size=40)))
     return data, codec
 
 

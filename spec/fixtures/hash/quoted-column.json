@@ -8,7 +8,7 @@
     "non_null_rows": 4
   },
   "expected": {
-    "spec_version": "1.4",
+    "spec_version": "1.5",
     "column": "a\"b",
     "type": "character varying(20)",
     "requested_partitions": 2,

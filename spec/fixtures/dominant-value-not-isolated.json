@@ -22,7 +22,7 @@
     }
   },
   "expected": {
-    "spec_version": "1.4",
+    "spec_version": "1.5",
     "column": "country_id",
     "type": "int4",
     "requested_partitions": 2,

@@ -1,0 +1,59 @@
+{
+  "description": "numeric without scale: the input scale is 1, and the bounds times 10 are -2^127 and 2^127 - 1, the limits of a signed 128-bit integer, so they fit and the ordinals are tenths. One bucket of 200 rows over 2^128 - 1 ordinals; for the target 100, x_hi is the smallest x with 200 x (x + 2^127) / (2^128 - 1) >= 100, which is 0, with G(0) = 100. The split point is ordinal 0, the value 0, between the two bounds.",
+  "input": {
+    "column": "big",
+    "type": "numeric",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "-17014118346046923173168730371588410572.8",
+        "17014118346046923173168730371588410572.7"
+      ],
+      "rows": 200
+    }
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "column": "big",
+    "type": "numeric",
+    "requested_partitions": 2,
+    "planned_partitions": 2,
+    "rows": {
+      "total": 200,
+      "null": 0,
+      "non_null": 200
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"big\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "0"
+        },
+        "sql": "\"big\" < 0",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "0"
+        },
+        "upper": null,
+        "sql": "\"big\" >= 0",
+        "estimated_rows": 100
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

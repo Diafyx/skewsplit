@@ -1,0 +1,93 @@
+{
+  "description": "numeric without scale: the input scale is 2, the most digits after the point among 9.99, -50.5, 0, 19.99, 100 and 2500.75, so the ordinals are hundredths, as in numeric-scale.json with scale 2, and the plan is the same: targets 950, 1900 and 2850 give the split points 5.34, 10 and 78.67, and the skew score is 1.013. Output values leave out the zeros at the end of their digits after the point: ordinal 1000 is written 10, not 10.00.",
+  "input": {
+    "column": "amount",
+    "type": "numeric",
+    "partitions": 4,
+    "null_rows": 50,
+    "mcv": [
+      {
+        "value": "9.99",
+        "rows": 800
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "-50.5",
+        "0",
+        "19.99",
+        "100",
+        "2500.75"
+      ],
+      "rows": 3000
+    }
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "column": "amount",
+    "type": "numeric",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 3850,
+      "null": 50,
+      "non_null": 3800
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"amount\" IS NULL",
+        "estimated_rows": 50
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "5.34"
+        },
+        "sql": "\"amount\" < 5.34",
+        "estimated_rows": 950
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "5.34"
+        },
+        "upper": {
+          "op": "<",
+          "value": "10"
+        },
+        "sql": "\"amount\" >= 5.34 AND \"amount\" < 10",
+        "estimated_rows": 975
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "10"
+        },
+        "upper": {
+          "op": "<",
+          "value": "78.67"
+        },
+        "sql": "\"amount\" >= 10 AND \"amount\" < 78.67",
+        "estimated_rows": 925
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "78.67"
+        },
+        "upper": null,
+        "sql": "\"amount\" >= 78.67",
+        "estimated_rows": 950
+      }
+    ],
+    "skew_score": 1.013,
+    "warnings": [],
+    "source": null
+  }
+}

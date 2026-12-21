@@ -190,7 +190,7 @@ fn each_problem_has_its_error_code() {
             Some(ErrorCode::UnsupportedType),
         ),
         (
-            &[("type", Some(r#""numeric""#))],
+            &[("type", Some(r#""numeric""#)), ("scale", Some("1001"))],
             Some(ErrorCode::UnsupportedType),
         ),
         (&[("scale", Some("0"))], Some(ErrorCode::UnsupportedType)),

@@ -596,7 +596,7 @@ fn values_and_results_are_checked_as_in_section_9() {
             ErrorCode::UnsupportedType,
         ),
         (
-            sample(&[], &[("type", r#""numeric""#)]),
+            sample(&[], &[("type", r#""numeric""#), ("scale", "1001")]),
             ErrorCode::UnsupportedType,
         ),
         (

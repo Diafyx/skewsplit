@@ -1,6 +1,6 @@
 # skewsplit behaviour spec
 
-Spec version: **1.4**
+Spec version: **1.5**
 
 This is the contract every skewsplit implementation follows. Given the same
 input, every implementation produces the same output, byte for byte in each
@@ -60,7 +60,7 @@ The input is one JSON object:
 |-------|---------|
 | `column` | The column name, unquoted. Not empty, and without the character U+0000 |
 | `type` | One of the types in [section 2](#2-types-and-ordinals) |
-| `scale` | For `numeric` only, and required there: the column's declared scale, 0 to 1000 |
+| `scale` | Optional, for `numeric` only: the column's declared scale, 0 to 1000. Without it, the column has no declared scale ([section 2](#2-types-and-ordinals)) |
 | `collate` | Optional, for `text` only, and then always `"C"`: the predicates compare the column with `COLLATE "C"` ([section 5](#5-predicates)). Needed for a column whose collation does not sort by bytes |
 | `partitions` | `N`, the most predicates the plan may have besides the NULL predicate. 1 to 10000 |
 | `null_rows` | Rows where the column is NULL. At least 0 |
@@ -98,6 +98,7 @@ text and to SQL literals.
 | `int4` | The value | -2147483648 | 2147483647 |
 | `int8` | The value | -9223372036854775808 | 9223372036854775807 |
 | `numeric` | The value times 10^`scale` | -9223372036854775808 | 9223372036854775807 |
+| `numeric` without `scale` | The value times 10^`s`, `s` being the input scale; or, when a value does not fit, the value's position among the distinct values of the input, from 0 | -2^127, or 0 for positions | 2^127 - 1, or the number of distinct values minus 1 for positions |
 | `date` | Days since 1970-01-01 | -719162 (0001-01-01) | 2932896 (9999-12-31) |
 | `timestamp` | Microseconds since 1970-01-01 00:00:00 | -62135596800000000 | 253402300799999999 |
 | `timestamptz` | Microseconds since 1970-01-01 00:00:00 UTC | -62135596800000000 | 253402300799999999 |
@@ -150,6 +151,27 @@ An adapter gives `text` and `varchar` columns of a UTF-8 database the type
 other collation the input has `collate`, so that the predicates compare in
 that order whatever the column's collation is.
 
+A `numeric` input without `scale` is for a column with no declared scale,
+whose values can have any number of digits after the point. Its ordinals
+depend on the values of the input, those in `mcv` and in the histogram's
+bounds ([ADR 0009](../docs/adr/0009-numeric-without-scale.md)):
+
+- The **input scale** `s` is the most digits after the point that any of
+  these values has once the zeros at the end of its digits after the point
+  are left out: `12.50` has 1, and `7` and `7.0` have 0. Without values, `s`
+  is 0.
+- If every value times 10^`s` lies from -2^127 to 2^127 - 1, that is each
+  value's ordinal, and `MIN` and `MAX` are those limits. Section 3 then
+  interpolates between values as for a declared scale.
+- Otherwise the ordinal of each value is its position among the distinct
+  values of the input in numeric order, counting from 0, as for `text`.
+  `MIN` is 0 and `MAX` is the number of distinct values minus 1, and every
+  split point is a value of the input.
+
+Either way the order of the ordinals is the order of the values, and values
+with more digits after the point than `s`, which the input does not hold,
+still fall between two split points (section 6).
+
 ### Text forms
 
 Input values must be in exactly this form, which is how PostgreSQL prints
@@ -160,6 +182,7 @@ the error `invalid_value`. Output values use the same form.
 |------|------|----------|
 | `int2`, `int4`, `int8` | `-?(0\|[1-9][0-9]*)`; not `-0` | `0`, `-5`, `9223372036854775807` |
 | `numeric` | `-?(0\|[1-9][0-9]*)(\.[0-9]+)?` with at most `scale` digits after the point; not a negative zero such as `-0.00`. Output has exactly `scale` digits after the point, and no point when `scale` is 0 | `12.5` reads as `12.50` when `scale` is 2 |
+| `numeric` without `scale` | `-?(0\|[1-9][0-9]*)(\.[0-9]+)?` with at most 131072 digits before the point and 16383 after it, as PostgreSQL's `numeric` holds; not a negative zero. Output leaves out the zeros at the end of the digits after the point, and the point when no digit follows it | `12.50` reads as `12.5`, and `7.000` as `7` |
 | `date` | `YYYY-MM-DD`, a real calendar date | `2026-11-18` |
 | `timestamp` | `YYYY-MM-DD HH:MM:SS`, optionally followed by `.` and 1 to 6 digits. Hours 00 to 23, minutes and seconds 00 to 59. Output leaves out a zero fraction and trailing zeros of the fraction | `2026-11-18 15:30:00.25` |
 | `timestamptz` | The `timestamp` form followed by `+00` | `2026-11-18 15:30:00.25+00` |
@@ -219,6 +242,13 @@ cannot appear in the input. Section 6 explains why the predicates still cover su
   `-0.07`.
 - `numeric` with `scale` 2: `0.125` is `invalid_value` (three digits after the
   point).
+- `numeric` without `scale`, in an input with the values `12.50`, `0.125` and
+  `7`: the input scale is 3, `12.50` has ordinal 12500 and `7` has 7000, and
+  ordinal 9750 is written `9.75`.
+- `numeric` without `scale`, in an input with the values `0.5`, `1` and
+  `100000000000000000000000000000000000000` (10^38): the input scale is 1, and
+  10^38 times 10 is above 2^127 - 1, so the ordinals are positions: `0.5` has
+  0, `1` has 1 and 10^38 has 2.
 - `uuid` `80000000-0000-0000-0000-000000000000` has ordinal 0, and
   `7fffffff-ffff-ffff-ffff-ffffffffffff` has ordinal -1.
 - `uuid` `A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11` is `invalid_value` (upper case).
@@ -240,9 +270,10 @@ cannot appear in the input. Section 6 explains why the predicates still cover su
 With every quantity an integer and every division a floor division, two
 implementations cannot differ by rounding. The largest intermediate product in
 this spec is a row count (below 2^63) times an ordinal difference, in the
-rows of a bucket below a point (section 3). For every type but `uuid`, the
-difference is below 2^64, so the product fits in a signed 128-bit integer. For
-`uuid`, the difference is below 2^128 and the product below
+rows of a bucket below a point (section 3). For every type but `uuid` and
+`numeric` without `scale`, the difference is below 2^64, so the product fits in
+a signed 128-bit integer. For those two, the difference is below 2^128 and the
+product below
 2^63 × 2^128 = 2^191, so an implementation with integers of a fixed width needs
 wider arithmetic for that product. The difference itself fits in an unsigned
 128-bit integer, and the ordinals in a signed one.
@@ -551,7 +582,7 @@ fixture has exactly one.
 |------|------|
 | `invalid_input` | The input is not an object of the shape in section 1: a field is missing, has the wrong JSON type, or is not known |
 | `invalid_column` | The column name is empty or contains U+0000 |
-| `unsupported_type` | The type is not in section 2; `scale` is missing for `numeric`, given for another type, or outside 0 to 1000; `collate` is given for a type other than `text`, or is not `C` |
+| `unsupported_type` | The type is not in section 2; `scale` is given for a type other than `numeric`, or is outside 0 to 1000; `collate` is given for a type other than `text`, or is not `C` |
 | `invalid_partitions` | `partitions` is not between 1 and 10000 |
 | `invalid_rows` | A row count is negative, an `mcv` row count is 0, or `total_rows` exceeds 2^63 - 1. When converting a sample (section 14), also a sampled count out of its range |
 | `invalid_value` | A value is not in the text form of its type |
@@ -570,7 +601,7 @@ A plan is one JSON object. For the input in section 1:
 
 ```json
 {
-  "spec_version": "1.4",
+  "spec_version": "1.5",
   "column": "customer_id",
   "type": "int4",
   "requested_partitions": 4,
@@ -595,7 +626,8 @@ A plan is one JSON object. For the input in section 1:
 }
 ```
 
-- `scale` appears after `type` for `numeric` columns only.
+- `scale` appears after `type` for `numeric` columns with a declared scale
+  only.
 - `collate` is not repeated: the predicates show it.
 - `planned_partitions` counts the predicates other than the NULL predicate.
 - `estimated_rows` of a range is `G(upper) - G(lower)`, with `G` taken at the
@@ -605,7 +637,7 @@ A plan is one JSON object. For the input in section 1:
 - `skew_score` is a JSON number equal to `k / 1000`, or `null`.
 - `source` is the input's `source`, or `null` when the input has none.
 - The order of keys in an object does not matter; the order of arrays does.
-- An error is the object `{"spec_version": "1.4", "error": {"code": ..., "message": ...}}`.
+- An error is the object `{"spec_version": "1.5", "error": {"code": ..., "message": ...}}`.
 
 ## 11. Versioning
 
@@ -632,6 +664,7 @@ A reader of version `X.Y` reads every plan of version `X.Z` with `Z ≤ Y`.
 | 1.2 | [Section 2](#2-types-and-ordinals): `uuid` columns, split into ranges on their 128-bit value ([ADR 0004](../docs/adr/0004-uuid-ranges.md)) |
 | 1.3 | [Section 2](#2-types-and-ordinals): `float4` and `float8` columns, split into ranges on their finite values, with `NaN`, `Infinity` and `-Infinity` as special values ([ADR 0006](../docs/adr/0006-float-ranges.md)) |
 | 1.4 | [Section 2](#2-types-and-ordinals): `text` columns, split into ranges in byte order on the texts of the input. [Section 1](#1-input): the optional field `collate`. [Section 17](#17-choosing-a-strategy): the reason `collation_not_bytes` ([ADR 0007](../docs/adr/0007-text-ranges.md)) |
+| 1.5 | [Section 2](#2-types-and-ordinals): `numeric` columns without a declared scale, split into ranges with the input scale, or on the positions of the input's values when a value does not fit in 128 bits. [Section 1](#1-input): `scale` is optional for `numeric` ([ADR 0009](../docs/adr/0009-numeric-without-scale.md)) |
 
 The fixtures in `spec/fixtures/` belong to the version in this file. A change
 to the spec changes the fixtures in the same pull request. Once a release
@@ -644,8 +677,9 @@ Adapters read `most_common_vals` and `histogram_bounds` from PostgreSQL's
 turns such text into the values of section 1, so that every implementation
 reads it the same way. The planner itself never sees array text.
 
-Reading takes the text and a type (with `scale` for `numeric`). It returns the
-values in order, each in the output form of section 2, or an error.
+Reading takes the text and a type (with `scale` for a `numeric` with a
+declared scale). It returns the values in order, each in the output form of
+section 2, or an error.
 
 **Format.** The text is exactly the following, with nothing before, between
 or after the parts, not even whitespace:
@@ -684,6 +718,7 @@ element must be a value of the type: the error is `invalid_value` or
 | `[0:1]={5,7}` | `int4` | `5`, `7` |
 | `{"2026-11-18 00:00:00","2026-11-19 12:30:00.50"}` | `timestamp` | `2026-11-18 00:00:00`, `2026-11-19 12:30:00.5` |
 | `{1.5,2.25}` | `numeric`, scale 2 | `1.50`, `2.25` |
+| `{1.50,2.25,7.0}` | `numeric` without `scale` | `1.5`, `2.25`, `7` |
 | `{1,NULL}` | `int4` | `invalid_array` |
 | `{"NULL"}` | `int4` | `invalid_value`: a quoted `NULL` is the text `NULL`, not a NULL element |
 | `{"NULL","",a,"it's \"b\\c\""}` | `text` | `NULL`, the empty text, `a`, `it's "b\c"` |

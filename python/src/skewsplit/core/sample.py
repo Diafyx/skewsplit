@@ -51,7 +51,8 @@ def from_sample(data: object) -> dict[str, object]:
     size = nulls + sum(entry["rows"] for entry in entries)
     if total > INT64_MAX or size > INT64_MAX:
         _fail("invalid_rows", f"rows_estimate and the sample size must be at most {INT64_MAX}")
-    codec = codec.for_values(entry["value"] for entry in entries)
+    special = SPECIAL_VALUES.get(codec.type_name, frozenset())
+    codec = codec.for_values(entry["value"] for entry in entries if entry["value"] not in special)
     values, special_rows = _values(codec, entries)
 
     def scale(count: int) -> int:

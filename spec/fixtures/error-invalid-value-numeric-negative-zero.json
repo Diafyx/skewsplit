@@ -1,0 +1,22 @@
+{
+  "description": "numeric without scale: -0.0 is a negative zero, which PostgreSQL writes 0.",
+  "input": {
+    "column": "amount",
+    "type": "numeric",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "-0.0",
+        "rows": 10
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

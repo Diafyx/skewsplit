@@ -32,7 +32,7 @@
   "$defs": {
     "count": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
     "type": {"enum": ["int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz", "uuid", "float4", "float8", "text"]},
-    "spec_version": {"const": "1.4"},
+    "spec_version": {"const": "1.5"},
     "sample": {
       "description": "The conversion input of spec section 14.",
       "type": "object",

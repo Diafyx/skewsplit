@@ -19,6 +19,7 @@ pytestmark = pytest.mark.conformance
 
 SPECIAL = set('{},"\\ \t\n\r\v\f')
 TYPES = [("int2", None), ("int4", None), ("int8", None), ("numeric", 2), ("numeric", 0)]
+TYPES += [("numeric", None)]
 TYPES += [("date", None), ("timestamp", None), ("timestamptz", None), ("uuid", None)]
 TYPES += [("float4", None), ("float8", None), ("text", None)]
 

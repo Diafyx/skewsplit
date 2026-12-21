@@ -1,0 +1,50 @@
+{
+  "description": "numeric without scale, and no values: the input scale is 0. Only the 10 NULL rows, so the plan is the NULL predicate and IS NOT NULL, as in all-null.json, with fewer_partitions and nulls_exceed_share. Skew score (2 x 10 x 4 x 1000 + 10) / 20 = 4000.",
+  "input": {
+    "column": "amount",
+    "type": "numeric",
+    "partitions": 4,
+    "null_rows": 10,
+    "mcv": [],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "column": "amount",
+    "type": "numeric",
+    "requested_partitions": 4,
+    "planned_partitions": 1,
+    "rows": {
+      "total": 10,
+      "null": 10,
+      "non_null": 0
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"amount\" IS NULL",
+        "estimated_rows": 10
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": null,
+        "sql": "\"amount\" IS NOT NULL",
+        "estimated_rows": 0
+      }
+    ],
+    "skew_score": 4.0,
+    "warnings": [
+      {
+        "code": "fewer_partitions",
+        "requested": 4,
+        "planned": 1
+      },
+      {
+        "code": "nulls_exceed_share",
+        "rows": 10
+      }
+    ],
+    "source": null
+  }
+}

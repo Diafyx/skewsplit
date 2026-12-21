@@ -372,9 +372,8 @@ fn messages_shorten_long_values() {
 
 #[test]
 fn codec_for_rejects_unsupported_types() {
-    let cases: [(&str, Option<i64>, &str); 6] = [
+    let cases: [(&str, Option<i64>, &str); 5] = [
         ("jsonb", None, "type 'jsonb' is not supported"),
-        ("numeric", None, "needs its declared scale"),
         ("numeric", Some(-1), "outside 0 to 1000"),
         ("numeric", Some(1001), "outside 0 to 1000"),
         ("int4", Some(0), "only for numeric"),
@@ -469,6 +468,191 @@ fn numeric_scale_limits_are_supported() {
     assert_eq!(codec("numeric", Some(0)).text(5).unwrap(), "5");
     let smallest = format!("-0.{}1", "0".repeat(999));
     assert_eq!(codec("numeric", Some(1000)).text(-1).unwrap(), smallest);
+}
+
+fn unscaled<'a>(values: impl IntoIterator<Item = &'a str>) -> Codec {
+    codec("numeric", None).for_values(values).unwrap()
+}
+
+#[test]
+fn numeric_without_a_scale_uses_the_input_scale() {
+    // Spec section 2, the first numeric example without a scale.
+    let codec = unscaled(["12.50", "0.125", "7"]);
+    assert_eq!(
+        (codec.min_ordinal(), codec.max_ordinal()),
+        (i128::MIN, i128::MAX)
+    );
+    let ordinals = ["12.50", "0.125", "7"].map(|text| codec.parse(text).unwrap());
+    assert_eq!(ordinals, [12500, 125, 7000]);
+    let texts = [9750, 7000, -5, 0].map(|ordinal| codec.text(ordinal).unwrap());
+    assert_eq!(texts, ["9.75", "7", "-0.005", "0"]);
+    assert_eq!(codec.literal(12500).unwrap(), "12.5");
+    assert_eq!(codec.scale(), None);
+    assert_eq!(codec.special_values(), ["NaN", "Infinity", "-Infinity"]);
+}
+
+#[test]
+fn numeric_without_a_scale_leaves_out_zeros_at_the_end() {
+    let codec = unscaled(["12.50", "7.000", "-0.10"]);
+    let ordinals = ["12.50", "12.5", "7", "-0.1"].map(|text| codec.parse(text).unwrap());
+    assert_eq!(ordinals, [125, 125, 70, -1]);
+    let texts = ["1.500", "7.0", "0.000", "-2"].map(|text| codec.canonical(text).unwrap());
+    assert_eq!(texts, ["1.5", "7", "0", "-2"]);
+}
+
+#[test]
+fn numeric_without_values_has_input_scale_zero() {
+    let codec = codec("numeric", None);
+    assert_eq!(codec.parse("-42").unwrap(), -42);
+    assert_eq!(codec.text(i128::MAX).unwrap(), i128::MAX.to_string());
+}
+
+#[test]
+fn numeric_ordinals_fit_up_to_the_128_bit_limits() {
+    let low = "-17014118346046923173168730371588410572.8";
+    let high = "17014118346046923173168730371588410572.7";
+    let codec = unscaled([low, high, "0"]);
+    assert_eq!(codec.parse(low).unwrap(), i128::MIN);
+    assert_eq!(codec.parse(high).unwrap(), i128::MAX);
+    assert_eq!(codec.text(i128::MIN).unwrap(), low);
+    assert_eq!(codec.text(i128::MAX).unwrap(), high);
+    // Zero fits however large the input scale is.
+    let tiny = format!("0.{}1", "0".repeat(60));
+    let codec = unscaled(["0", tiny.as_str()]);
+    assert_eq!(codec.parse("0").unwrap(), 0);
+    assert_eq!(codec.parse(&tiny).unwrap(), 1);
+    assert_eq!(codec.text(-1).unwrap(), format!("-{tiny}"));
+}
+
+#[test]
+fn numeric_ordinals_that_do_not_fit_are_positions() {
+    let forty = format!("1{}", "0".repeat(39));
+    let thirty_one = format!("1{}", "0".repeat(30));
+    let small = format!("0.{}1", "0".repeat(9));
+    let cases: [[&str; 2]; 6] = [
+        // 2^127, and -2^127 - 1, are one beyond the limits.
+        ["0", "170141183460469231731687303715884105728"],
+        ["-170141183460469231731687303715884105729", "0"],
+        ["0", "17014118346046923173168730371588410572.8"],
+        // 40 digits, or 39 above 2^127, with an input scale of 0.
+        ["0", forty.as_str()],
+        ["0", "999999999999999999999999999999999999999"],
+        // Few digits each, but too many with the input scale of the other value.
+        [small.as_str(), thirty_one.as_str()],
+    ];
+    for [low, high] in cases {
+        let codec = unscaled([high, low, high]);
+        assert_eq!((codec.min_ordinal(), codec.max_ordinal()), (0, 1), "{low}");
+        assert_eq!(
+            (codec.parse(low).unwrap(), codec.parse(high).unwrap()),
+            (0, 1)
+        );
+        assert_eq!(codec.text(0).unwrap(), low);
+        assert_eq!(codec.text(1).unwrap(), high);
+    }
+}
+
+#[test]
+fn numeric_positions_follow_the_numeric_order() {
+    // Spec section 2, the second numeric example without a scale.
+    let big = format!("1{}", "0".repeat(38));
+    let codec = unscaled([
+        big.as_str(),
+        "1.0",
+        "0.5",
+        "-3",
+        "-0.25",
+        "1",
+        "-10",
+        "10.5",
+    ]);
+    assert_eq!(codec.max_ordinal(), 6);
+    let texts: Vec<String> = (0..7)
+        .map(|position| codec.text(position).unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        ["-10", "-3", "-0.25", "0.5", "1", "10.5", big.as_str()]
+    );
+    assert_eq!(codec.parse("1.00").unwrap(), 4);
+    assert_eq!(codec.literal(6).unwrap(), big);
+    // A positive value sought past a negative one, and the other way round.
+    let codec = unscaled([big.as_str(), "-1", "-2", "-3", "-4", "0.5"]);
+    assert_eq!(
+        (codec.parse("0.5").unwrap(), codec.parse("-4").unwrap()),
+        (4, 0)
+    );
+}
+
+#[test]
+fn a_numeric_outside_the_input_is_out_of_range() {
+    let big = format!("1{}", "0".repeat(38));
+    let codec = unscaled([big.as_str(), "0.5"]);
+    for (error, what) in [
+        (codec.parse("0.25").unwrap_err(), "'0.25'"),
+        (codec.text(2).unwrap_err(), "ordinal 2"),
+    ] {
+        assert_eq!(error.code(), ErrorCode::ValueOutOfRange);
+        assert_eq!(
+            error.message(),
+            format!("{what} is not among the 2 distinct values of the input")
+        );
+    }
+    // With the input scale, a value with more digits after the point has no ordinal.
+    let error = unscaled(["0.5"]).parse("0.25").unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ValueOutOfRange);
+    assert!(
+        error
+            .message()
+            .starts_with("'0.25' is outside the numeric range, -1701411834")
+    );
+}
+
+#[test]
+fn numeric_without_a_scale_reads_only_its_form() {
+    let long_whole = "1".repeat(131_073);
+    let long_fraction = format!("0.{}", "1".repeat(16_384));
+    let form = "expected a number such as 12.5 or -7";
+    let cases = [
+        ("-0", "zero is written without a minus sign"),
+        ("-0.000", "zero is written without a minus sign"),
+        ("1e+05", form),
+        ("01.5", form),
+        ("1.", form),
+        (".5", form),
+        ("+1", form),
+        ("1.5.5", form),
+        (FULLWIDTH_ONE, form),
+        (
+            "NaN",
+            "special values such as infinity and NaN have no ordinal",
+        ),
+        (long_whole.as_str(), form),
+        (long_fraction.as_str(), form),
+    ];
+    let codec = codec("numeric", None);
+    for (text, reason) in cases {
+        for error in [
+            codec.parse(text).unwrap_err(),
+            codec.canonical(text).unwrap_err(),
+            codec.for_values(["1", text]).unwrap_err(),
+            unscaled([format!("1{}", "0".repeat(40)).as_str(), "1"])
+                .parse(text)
+                .unwrap_err(),
+        ] {
+            assert_eq!(error.code(), ErrorCode::InvalidValue, "{text}");
+            assert!(error.message().contains(reason), "{text}");
+        }
+    }
+}
+
+#[test]
+fn numeric_without_a_scale_reads_postgresql_limits() {
+    let longest = format!("-{}.{}", "9".repeat(131_072), "9".repeat(16_383));
+    let codec = unscaled([longest.as_str(), "0"]);
+    assert_eq!(codec.text(0).unwrap(), longest);
+    let zeros = format!("0.{}", "0".repeat(16_383));
+    assert_eq!(codec.canonical(&zeros).unwrap(), "0");
 }
 
 // What the Python tests get from the codec's attributes.

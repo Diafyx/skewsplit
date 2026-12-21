@@ -346,7 +346,7 @@ def test_a_value_sampled_twice_is_a_duplicate(data: object, message: str) -> Non
         (sample(("NaN", 1), type="timestamp"), "invalid_value"),
         (sample(("40000", 1), type="int2"), "value_out_of_range"),
         (sample(type="jsonb"), "unsupported_type"),
-        (sample(type="numeric"), "unsupported_type"),
+        (sample(type="numeric", scale=1001), "unsupported_type"),
         (sample(partitions=0), "invalid_partitions"),
         (sample(column=""), "invalid_column"),
         (sample(("5", 2), sample_null_rows=2, rows_estimate=INT64_MAX), "invalid_rows"),

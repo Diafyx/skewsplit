@@ -8,7 +8,7 @@
     "non_null_rows": 1000
   },
   "expected": {
-    "spec_version": "1.4",
+    "spec_version": "1.5",
     "error": {
       "code": "invalid_rows"
     }

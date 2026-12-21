@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import doctest
 import json
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -395,7 +396,6 @@ def test_messages_shorten_long_values() -> None:
     ("type_name", "scale", "message"),
     [
         ("jsonb", None, "type 'jsonb' is not supported"),
-        ("numeric", None, "needs its declared scale"),
         ("numeric", -1, "outside 0 to 1000"),
         ("numeric", 1001, "outside 0 to 1000"),
         ("int4", 0, "only for numeric"),
@@ -483,6 +483,140 @@ def test_messages_quote_and_shorten_a_text() -> None:
 def test_numeric_scale_limits_are_supported() -> None:
     assert codec_for("numeric", 0).text(5) == "5"
     assert codec_for("numeric", 1000).text(-1) == "-0." + "0" * 999 + "1"
+
+
+INT128_MAX = 2**127 - 1
+
+
+def unscaled(*texts: str) -> codecs.Codec:
+    return codec_for("numeric", None).for_values(texts)
+
+
+def test_numeric_without_a_scale_uses_the_input_scale() -> None:
+    # Spec section 2, the first numeric example without a scale.
+    codec = unscaled("12.50", "0.125", "7")
+    assert (codec.min_ordinal, codec.max_ordinal) == (-(2**127), INT128_MAX)
+    assert [codec.parse(text) for text in ("12.50", "0.125", "7")] == [12500, 125, 7000]
+    assert [codec.text(ordinal) for ordinal in (9750, 7000, -5, 0)] == ["9.75", "7", "-0.005", "0"]
+    assert codec.literal(12500) == "12.5"
+    assert getattr(codec, "scale", None) is None
+
+
+def test_numeric_without_a_scale_leaves_out_zeros_at_the_end() -> None:
+    codec = unscaled("12.50", "7.000", "-0.10")
+    assert [codec.parse(text) for text in ("12.50", "12.5", "7", "-0.1")] == [125, 125, 70, -1]
+    assert [codec.canonical(text) for text in ("1.500", "7.0", "0.000", "-2")] == [
+        "1.5",
+        "7",
+        "0",
+        "-2",
+    ]
+
+
+def test_numeric_without_values_has_input_scale_zero() -> None:
+    codec = codec_for("numeric", None)
+    assert codec.parse("-42") == -42
+    assert codec.text(INT128_MAX) == str(INT128_MAX)
+
+
+def test_numeric_ordinals_fit_up_to_the_128_bit_limits() -> None:
+    low = "-17014118346046923173168730371588410572.8"
+    high = "17014118346046923173168730371588410572.7"
+    codec = unscaled(low, high, "0")
+    assert (codec.parse(low), codec.parse(high)) == (-(2**127), INT128_MAX)
+    assert (codec.text(-(2**127)), codec.text(INT128_MAX)) == (low, high)
+    # Zero fits however large the input scale is.
+    tiny = "0." + "0" * 60 + "1"
+    codec = unscaled("0", tiny)
+    assert (codec.parse("0"), codec.parse(tiny), codec.text(-1)) == (0, 1, "-" + tiny)
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        # 2^127, and -2^127 - 1, are one beyond the limits.
+        ("0", "170141183460469231731687303715884105728"),
+        ("0", "-170141183460469231731687303715884105729"),
+        ("0", "17014118346046923173168730371588410572.8"),
+        # 40 digits, or 39 above 2^127, with an input scale of 0.
+        ("1" + "0" * 39, "0"),
+        ("999999999999999999999999999999999999999", "0"),
+        # Few digits each, but too many with the input scale of the other value.
+        ("1" + "0" * 30, "0." + "0" * 9 + "1"),
+    ],
+)
+def test_numeric_ordinals_that_do_not_fit_are_positions(texts: tuple[str, ...]) -> None:
+    codec = unscaled(*texts, texts[0])
+    ordered = sorted({codec.canonical(text) for text in texts}, key=Decimal)
+    assert (codec.min_ordinal, codec.max_ordinal) == (0, len(ordered) - 1)
+    assert [codec.parse(text) for text in ordered] == list(range(len(ordered)))
+    assert [codec.text(position) for position in range(len(ordered))] == ordered
+
+
+def test_numeric_positions_follow_the_numeric_order() -> None:
+    # Spec section 2, the second numeric example without a scale.
+    big = "1" + "0" * 38
+    codec = unscaled(big, "1.0", "0.5", "-3", "-0.25", "1")
+    assert [codec.text(position) for position in range(5)] == ["-3", "-0.25", "0.5", "1", big]
+    assert codec.parse("1.00") == 3
+    assert codec.literal(4) == big
+    # A positive value sought past a negative one, and the other way round.
+    codec = unscaled(big, "-1", "-2", "-3", "-4", "0.5")
+    assert (codec.parse("0.5"), codec.parse("-4")) == (4, 0)
+
+
+def test_a_numeric_outside_the_input_is_out_of_range() -> None:
+    codec = unscaled("1" + "0" * 38, "0.5")
+    for find, what in (
+        (lambda: codec.parse("0.25"), "'0.25'"),
+        (lambda: codec.text(2), "ordinal 2"),
+    ):
+        with pytest.raises(SpecError) as caught:
+            find()
+        assert caught.value.code == "value_out_of_range"
+        assert caught.value.message == f"{what} is not among the 2 distinct values of the input"
+    # With the input scale, a value with more digits after the point has no ordinal.
+    with pytest.raises(SpecError) as caught:
+        unscaled("0.5").parse("0.25")
+    assert caught.value.code == "value_out_of_range"
+    assert caught.value.message.startswith("'0.25' is outside the numeric range, -1701411834")
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("-0", "zero is written without a minus sign"),
+        ("-0.000", "zero is written without a minus sign"),
+        ("1e+05", "expected a number such as 12.5 or -7"),
+        ("01.5", "expected a number such as 12.5 or -7"),
+        ("1.", "expected a number such as 12.5 or -7"),
+        (".5", "expected a number such as 12.5 or -7"),
+        ("+1", "expected a number such as 12.5 or -7"),
+        (FULLWIDTH_ONE, "expected a number such as 12.5 or -7"),
+        ("NaN", "special values such as infinity and NaN have no ordinal"),
+    ],
+)
+def test_numeric_without_a_scale_reads_only_its_form(text: str, reason: str) -> None:
+    codec = codec_for("numeric", None)
+    for read in (codec.parse, codec.canonical, lambda text: codec.for_values(["1", text])):
+        with pytest.raises(SpecError) as caught:
+            read(text)
+        assert caught.value.code == "invalid_value"
+        assert reason in caught.value.message
+
+
+def test_numeric_without_a_scale_reads_postgresql_limits() -> None:
+    longest = "-" + "9" * 131072 + "." + "9" * 16383
+    codec = unscaled(longest, "0")
+    assert codec.text(0) == longest
+    assert codec.canonical("0." + "0" * 16383) == "0"
+    # One digit more. Not parameters of the test above: pytest puts those in an
+    # environment variable, which Windows limits to 32767 characters.
+    for text in ("1" * 131073, "0." + "1" * 16384):
+        with pytest.raises(SpecError) as caught:
+            codec.parse(text)
+        assert caught.value.code == "invalid_value"
+        assert "expected a number such as 12.5 or -7" in caught.value.message
 
 
 def test_module_examples() -> None:

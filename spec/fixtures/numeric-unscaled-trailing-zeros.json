@@ -1,0 +1,77 @@
+{
+  "description": "numeric without scale: zeros at the end of the digits after the point do not count, so 12.50 and 0.10 need 1 digit and 7.000 and 100.0 none, and the input scale is 1. The ordinals are tenths: 12.50 is 125, 0.10 is 1, 7.000 is 70 and 100.0 is 1000. 12.5 holds 400 of R = 1000 rows, at least 1000 / 3, so it is dominant and written 12.5. Two buckets of 300 rows: G(125) = 300 + 300 x (125 - 70) / (1000 - 70) = 300 + 17 = 317 rows below it, and 600 - 317 = 283 above. Skew score (2 x 400 x 3 x 1000 + 1000) / 2000 = 1200.",
+  "input": {
+    "column": "price",
+    "type": "numeric",
+    "partitions": 3,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "12.50",
+        "rows": 400
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "0.10",
+        "7.000",
+        "100.0"
+      ],
+      "rows": 600
+    }
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "column": "price",
+    "type": "numeric",
+    "requested_partitions": 3,
+    "planned_partitions": 3,
+    "rows": {
+      "total": 1000,
+      "null": 0,
+      "non_null": 1000
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"price\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "12.5"
+        },
+        "sql": "\"price\" < 12.5",
+        "estimated_rows": 317
+      },
+      {
+        "kind": "value",
+        "value": "12.5",
+        "sql": "\"price\" = 12.5",
+        "estimated_rows": 400
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "12.5"
+        },
+        "upper": null,
+        "sql": "\"price\" > 12.5",
+        "estimated_rows": 283
+      }
+    ],
+    "skew_score": 1.2,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "12.5",
+        "rows": 400
+      }
+    ],
+    "source": null
+  }
+}

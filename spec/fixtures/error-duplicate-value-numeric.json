@@ -1,0 +1,26 @@
+{
+  "description": "numeric without scale: 1.5 and 1.50 are the same value, written with different digits after the point, so mcv holds it twice.",
+  "input": {
+    "column": "amount",
+    "type": "numeric",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "1.5",
+        "rows": 10
+      },
+      {
+        "value": "1.50",
+        "rows": 20
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "error": {
+      "code": "duplicate_value"
+    }
+  }
+}

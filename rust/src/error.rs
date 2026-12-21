@@ -20,7 +20,8 @@ pub enum ErrorCode {
     InvalidInput,
     /// The column name is empty or contains U+0000.
     InvalidColumn,
-    /// The type is not supported, or its scale is missing, extra or out of range.
+    /// The type is not supported, or its scale is given for a type other than
+    /// `numeric` or is out of range.
     UnsupportedType,
     /// `partitions` is not between 1 and 10000.
     InvalidPartitions,

@@ -14,7 +14,7 @@
     "modified_since_analyze": null
   },
   "expected": {
-    "spec_version": "1.4",
+    "spec_version": "1.5",
     "error": {
       "code": "invalid_input"
     }

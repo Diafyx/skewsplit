@@ -5,6 +5,7 @@ from __future__ import annotations
 import operator
 import sqlite3
 from contextlib import closing
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -210,6 +211,54 @@ def test_every_text_matches_one_predicate_whatever_the_settings(
             for text in hits:
                 hits[text] += all(OPERATORS[op](text.encode(), v.encode()) for op, v in tests)
         assert set(hits.values()) <= {1}, hits
+
+
+def numeral(negative: bool, whole: int, fraction: str) -> str:  # noqa: FBT001 -- a strategy's tuple
+    """A numeric text, maybe with zeros at the end of its fraction, never a negative zero."""
+    text = str(whole) + (f".{fraction}" if fraction else "")
+    return "-" + text if negative and Decimal(text) else text
+
+
+# Short and long values, so that some inputs fit in 128-bit ordinals and some
+# need positions.
+NUMERALS = st.builds(
+    numeral,
+    st.booleans(),
+    st.one_of(st.integers(0, 1000), st.integers(0, 10**45)),
+    st.one_of(st.text("0123456789", max_size=3), st.text("0123456789", max_size=40)),
+)
+
+
+@given(
+    st.lists(NUMERALS, max_size=12),
+    st.lists(NUMERALS, max_size=6),
+    st.integers(1, 12),
+)
+def test_every_numeric_without_a_scale_matches_one_predicate(
+    texts: list[str], others: list[str], partitions: int
+) -> None:
+    """Read the SQL's numbers exactly, also for values the input lacks or has fewer digits for."""
+    distinct = {Decimal(text): text for text in texts}
+    ordered = [distinct[value] for value in sorted(distinct)]
+    bounds = ordered[::2] if len(ordered) > 2 else []
+    data: dict[str, Any] = {"column": "c", "type": "numeric", "partitions": partitions}
+    data["null_rows"] = 0
+    data["mcv"] = [{"value": t, "rows": 7} for t in ordered if t not in bounds]
+    data["histogram"] = {"bounds": bounds, "rows": 100} if bounds else None
+    scale = max((len(text.partition(".")[2].rstrip("0")) for text in texts), default=0)
+    hits = dict.fromkeys(map(Decimal, [*texts, *others]), 0)
+    for sql in plan(data).predicates[1:]:
+        tests: list[tuple[str, Decimal]] = []
+        for part in [] if sql == '"c" IS NOT NULL' else sql.split(" AND "):
+            column, op, literal = part.split(" ")
+            assert column == '"c"'
+            # The shortest form, with no more digits after the point than the input scale.
+            assert not literal.endswith("0") or "." not in literal
+            assert len(literal.partition(".")[2]) <= scale
+            tests.append((op, Decimal(literal)))
+        for value in hits:
+            hits[value] += all(OPERATORS[op](value, bound) for op, bound in tests)
+    assert set(hits.values()) <= {1}, hits
 
 
 @given(inputs())

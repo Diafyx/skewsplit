@@ -38,7 +38,7 @@
     ]
   },
   "expected": {
-    "spec_version": "1.4",
+    "spec_version": "1.5",
     "input": {
       "column": "reading",
       "type": "float8",

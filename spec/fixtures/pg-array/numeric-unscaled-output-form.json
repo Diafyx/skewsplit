@@ -1,0 +1,17 @@
+{
+  "description": "numeric without scale: values come back without the zeros at the end of their digits after the point, and without the point when no digit follows it. 1.50 is 1.5, 7.0 is 7, -0.10 is -0.1, and 0.000 is 0.",
+  "input": {
+    "text": "{1.50,2.25,7.0,-0.10,0.000}",
+    "type": "numeric"
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "values": [
+      "1.5",
+      "2.25",
+      "7",
+      "-0.1",
+      "0"
+    ]
+  }
+}

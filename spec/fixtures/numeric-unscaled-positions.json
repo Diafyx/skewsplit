@@ -1,0 +1,88 @@
+{
+  "description": "numeric without scale: the input scale is 1 (0.5), and 10^38 times 10 is above 2^127 - 1, so the ordinals are the positions of the distinct values in numeric order: 0.5 is 0, 1 is 1, 2 is 2, 3 is 3 and 10^38 is 4. Four buckets of 100 rows; targets 100, 200 and 300 are met exactly at positions 1, 2 and 3, so the split points are the values 1, 2 and 3.",
+  "input": {
+    "column": "ratio",
+    "type": "numeric",
+    "partitions": 4,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "0.5",
+        "1",
+        "2",
+        "3",
+        "100000000000000000000000000000000000000"
+      ],
+      "rows": 400
+    }
+  },
+  "expected": {
+    "spec_version": "1.5",
+    "column": "ratio",
+    "type": "numeric",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 400,
+      "null": 0,
+      "non_null": 400
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"ratio\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "1"
+        },
+        "sql": "\"ratio\" < 1",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "1"
+        },
+        "upper": {
+          "op": "<",
+          "value": "2"
+        },
+        "sql": "\"ratio\" >= 1 AND \"ratio\" < 2",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "2"
+        },
+        "upper": {
+          "op": "<",
+          "value": "3"
+        },
+        "sql": "\"ratio\" >= 2 AND \"ratio\" < 3",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "3"
+        },
+        "upper": null,
+        "sql": "\"ratio\" >= 3",
+        "estimated_rows": 100
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

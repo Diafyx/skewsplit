@@ -338,3 +338,7 @@ The table is in the [README](README.md#supported-versions). The policy:
   release ahead.
 - A pull request that changes support updates the tables in `README.md` and
   `SECURITY.md` together. A test checks that they match.
+- The `py-unit` job tests every Python on Linux and Windows, and only the
+  oldest and the newest on macOS, where GitHub often has no runner free. A
+  pull request that adds or drops a Python updates the `exclude` list of that
+  job too. A test checks that macOS runs exactly those two.

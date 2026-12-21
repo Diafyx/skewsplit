@@ -594,8 +594,6 @@ def test_a_numeric_outside_the_input_is_out_of_range() -> None:
         ("+1", "expected a number such as 12.5 or -7"),
         (FULLWIDTH_ONE, "expected a number such as 12.5 or -7"),
         ("NaN", "special values such as infinity and NaN have no ordinal"),
-        ("1" * 131073, "expected a number such as 12.5 or -7"),
-        ("0." + "1" * 16384, "expected a number such as 12.5 or -7"),
     ],
 )
 def test_numeric_without_a_scale_reads_only_its_form(text: str, reason: str) -> None:
@@ -612,6 +610,13 @@ def test_numeric_without_a_scale_reads_postgresql_limits() -> None:
     codec = unscaled(longest, "0")
     assert codec.text(0) == longest
     assert codec.canonical("0." + "0" * 16383) == "0"
+    # One digit more. Not parameters of the test above: pytest puts those in an
+    # environment variable, which Windows limits to 32767 characters.
+    for text in ("1" * 131073, "0." + "1" * 16384):
+        with pytest.raises(SpecError) as caught:
+            codec.parse(text)
+        assert caught.value.code == "invalid_value"
+        assert "expected a number such as 12.5 or -7" in caught.value.message
 
 
 def test_module_examples() -> None:

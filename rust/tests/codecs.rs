@@ -604,9 +604,7 @@ fn a_numeric_outside_the_input_is_out_of_range() {
     assert!(
         error
             .message()
-            .starts_with("'0.25' is outside the numeric range, -1701411834"),
-        "{}",
-        error.message()
+            .starts_with("'0.25' is outside the numeric range, -1701411834")
     );
 }
 
@@ -643,7 +641,7 @@ fn numeric_without_a_scale_reads_only_its_form() {
                 .unwrap_err(),
         ] {
             assert_eq!(error.code(), ErrorCode::InvalidValue, "{text}");
-            assert!(error.message().contains(reason), "{}", error.message());
+            assert!(error.message().contains(reason), "{text}");
         }
     }
 }

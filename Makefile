@@ -144,10 +144,13 @@ check-fixtures:
 
 # Unit and property tests with coverage data. Run from a clean data file so a
 # stale run cannot hide missing lines. CI sets COVERAGE_FILE per leg.
+# The tests need only the test group. The default dev group adds the lint
+# tools, whose dependencies include C extensions (twine needs cffi on Linux)
+# that may not build yet on the prerelease Python the canary tests.
 py-unit:
 	mkdir -p $(REPORTS)
 	rm -f .coverage .coverage.*
-	$(UV_RUN) coverage run -m pytest --junitxml=$(REPORTS)/junit-py-unit.xml
+	$(UV_RUN) --no-default-groups --group test coverage run -m pytest --junitxml=$(REPORTS)/junit-py-unit.xml
 
 # The A13 gates: 100% line and branch coverage for the pure core, at least 95%
 # for the whole package, and 100% of the lines changed since $(COMPARE).

@@ -307,8 +307,8 @@ bench-core:
 # error instead of a request to Maven Central, which has refused some of many
 # parallel downloads. curl retries every error. ci.yml's pgjdbc job and
 # bench.yml cache the jar under the name that make pgjdbc-key prints.
-PGJDBC_VERSION := 42.7.14
-PGJDBC_SHA256 := 73914527305a40cce504b0d3d90b23caf565136912d607ae8ae7c5895512332c
+PGJDBC_VERSION := 42.7.15
+PGJDBC_SHA256 := 9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881
 PGJDBC_URL := https://repo1.maven.org/maven2/org/postgresql/postgresql/$(PGJDBC_VERSION)/postgresql-$(PGJDBC_VERSION).jar
 PGJDBC_JAR := .pgjdbc/postgresql-$(PGJDBC_VERSION).jar
 PGJDBC_DOWNLOAD ?= yes

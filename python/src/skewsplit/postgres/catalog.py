@@ -43,9 +43,8 @@ _TYPES: Final = {
     1043: "text",  # varchar, with or without a length
 }
 _SUPPORTED: Final = (
-    "smallint, integer, bigint, real, double precision, numeric with a declared scale,"
-    " date, timestamp, timestamp with time zone, uuid, and text and character varying in a"
-    " UTF-8 database"
+    "smallint, integer, bigint, real, double precision, numeric, date, timestamp,"
+    " timestamp with time zone, uuid, and text and character varying in a UTF-8 database"
 )
 # pg_stats has rows for these kinds of relation only.
 _TABLE_KINDS: Final = frozenset("rpmf")
@@ -148,7 +147,7 @@ class Column:
         qualified: The schema-qualified table name, quoted where SQL needs it.
         type_name: The spec type of the column (spec section 2), or for
             ``find_column(..., any_type=True)`` the database's name for another type.
-        scale: The scale for ``numeric``, otherwise ``None``.
+        scale: The declared scale of a ``numeric``, otherwise ``None``.
         relid: The table's OID.
         splittable: Whether ranges can split the column's type (spec section
             2). Only ``find_column(..., any_type=True)`` finds one that cannot.
@@ -335,16 +334,17 @@ def table_facts(conn: psycopg.Connection[Any], column: Column) -> TableFacts:
 def column_type(type_oid: int, typmod: int) -> tuple[str, int | None] | None:
     """Return the spec type and scale for a column type, or ``None`` if unsupported.
 
-    ``numeric`` needs a declared scale. A negative scale, allowed since
-    PostgreSQL 15, rounds to a power of ten, so the values are integers and
-    their scale is 0.
+    A ``numeric`` without a declared scale has none, and the planner finds
+    the scale from the values (spec section 2). A negative scale, allowed
+    since PostgreSQL 15, rounds to a power of ten, so the values are integers
+    and their scale is 0.
     """
     type_name = _TYPES.get(type_oid)
     if type_name != "numeric":
         return None if type_name is None else (type_name, None)
     # An undeclared precision and scale is typmod -1.
     if typmod < _VARHDRSZ:
-        return None
+        return type_name, None
     bits = (typmod - _VARHDRSZ) & _SCALE_BITS
     scale = (bits ^ _SCALE_SIGN) - _SCALE_SIGN
     return type_name, max(scale, 0)

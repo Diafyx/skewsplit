@@ -1,0 +1,23 @@
+{
+  "description": "Without trailing spaces the bounds are a followed by a tab, then a, which is out of order: a starts the other, so it comes first. As text, the padded bounds would be in order.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "a\t",
+        "a "
+      ],
+      "rows": 20
+    }
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "error": {
+      "code": "invalid_histogram"
+    }
+  }
+}

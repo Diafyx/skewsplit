@@ -1,0 +1,74 @@
+{
+  "description": "Without trailing spaces the bounds are the empty text, a, a followed by a tab, and b, which is their order: a comes before a followed by a tab because the one starts the other. As padded texts, a followed by a tab (U+0009) would sort before 'a ', so reading the padded texts as text would get the order wrong. Three buckets of 100 rows; the split points are the second and third values.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 3,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "  ",
+        "a ",
+        "a\t",
+        "b "
+      ],
+      "rows": 300
+    }
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "column": "code",
+    "type": "bpchar",
+    "requested_partitions": 3,
+    "planned_partitions": 3,
+    "rows": {
+      "total": 300,
+      "null": 0,
+      "non_null": 300
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"code\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "a"
+        },
+        "sql": "\"code\" < 'a'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "a"
+        },
+        "upper": {
+          "op": "<",
+          "value": "a\t"
+        },
+        "sql": "\"code\" >= 'a' AND \"code\" < 'a\t'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "a\t"
+        },
+        "upper": null,
+        "sql": "\"code\" >= 'a\t'",
+        "estimated_rows": 100
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

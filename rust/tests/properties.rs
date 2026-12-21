@@ -34,7 +34,7 @@ use skewsplit::plan::{Kind, Op, Plan, Predicate, WarningCode};
 use skewsplit::planner::plan;
 use skewsplit::sample::from_sample;
 
-const TYPES: [&str; 11] = [
+const TYPES: [&str; 12] = [
     "int2",
     "int4",
     "int8",
@@ -46,6 +46,7 @@ const TYPES: [&str; 11] = [
     "float4",
     "float8",
     "text",
+    "bpchar",
 ];
 /// The text values of the inputs, and the texts between them that an input
 /// may leave out: the empty text, shared prefixes, quotes, backslashes, and
@@ -199,7 +200,8 @@ fn object<const N: usize>(entries: [(&str, Value); N]) -> Value {
 impl Case {
     fn new(draw: &Draw) -> Self {
         let scale = (draw.type_name == "numeric").then_some(draw.scale);
-        // For text, a codec that knows every text of TEXTS, not only the input's.
+        // For text and bpchar, a codec that knows every text of TEXTS, not
+        // only the input's.
         let codec = codec_for(draw.type_name, scale)
             .and_then(|codec| codec.for_values(TEXTS))
             .unwrap();
@@ -499,6 +501,51 @@ proptest! {
     }
 }
 
+/// `char(n)` texts with spaces, tabs (below the space), quotes and
+/// backslashes, inside and at the end, so that padding meets the characters
+/// below the space.
+fn bpchar_texts() -> impl Strategy<Value = String> {
+    vec(select(vec!['a', 'b', ' ', '\t', '\'', '\\']), 0..=5).prop_map(String::from_iter)
+}
+
+proptest! {
+    #![proptest_config(config())]
+
+    // As PostgreSQL compares char(n): without trailing spaces. Also the
+    // values that the sample does not have (spec section 6).
+    #[test]
+    fn every_bpchar_matches_exactly_one_predicate(
+        drawn in proptest::collection::btree_map(bpchar_texts(), 1..=1000_i128, 0..=12),
+        others in vec(bpchar_texts(), 0..=8),
+        partitions in 1..=12_i128,
+    ) {
+        // One padded text for each value: a sample holds each value once.
+        let counts: BTreeMap<&str, (&str, i128)> = drawn
+            .iter()
+            .map(|(text, rows)| (text.trim_end_matches(' '), (text.as_str(), *rows)))
+            .collect();
+        let entries = counts.values().map(|(text, rows)| sample_entry(text, *rows)).collect();
+        let total = counts.values().map(|(_, rows)| rows).sum();
+        let result = plan(&from_sample(&sample_input("bpchar", partitions, total, 0, entries)).unwrap()).unwrap();
+        for part in &result.parts {
+            let values = match &part.kind {
+                Kind::Range { lower, upper } => [lower, upper].into_iter().flatten().map(|b| b.value.as_str()).collect(),
+                Kind::Value(value) => vec![value.as_str()],
+                _ => Vec::new(),
+            };
+            for value in values {
+                // Every boundary is a value of the input, without trailing spaces.
+                prop_assert!(counts.contains_key(value), "{}", part.sql);
+            }
+        }
+        for text in drawn.keys().chain(&others) {
+            let value = text.trim_end_matches(' ');
+            let hits = result.parts.iter().filter(|part| text_matches(part, value)).count();
+            prop_assert_eq!(hits, 1, "{:?}", text);
+        }
+    }
+}
+
 /// A `numeric` text, maybe with zeros at the end of its fraction, never a
 /// negative zero; short and long, so that some inputs fit in 128-bit ordinals
 /// and some need positions.
@@ -648,7 +695,7 @@ proptest! {
 const SPECIAL: [char; 11] = [
     '{', '}', ',', '"', '\\', ' ', '\t', '\n', '\r', '\x0b', '\x0c',
 ];
-const ARRAY_TYPES: [(&str, Option<i64>); 13] = [
+const ARRAY_TYPES: [(&str, Option<i64>); 14] = [
     ("int2", None),
     ("int4", None),
     ("int8", None),
@@ -662,6 +709,7 @@ const ARRAY_TYPES: [(&str, Option<i64>); 13] = [
     ("float4", None),
     ("float8", None),
     ("text", None),
+    ("bpchar", None),
 ];
 const MAX_ITEMS: usize = 20;
 /// The characters that matter, so that random text often gets past the first
@@ -741,8 +789,11 @@ proptest! {
         lower in lowers(),
     ) {
         let codec = array_codec(index);
-        // For text, a codec that knows every text of TEXTS.
-        let codec = if codec.type_name() == "text" { codec.for_values(TEXTS).unwrap() } else { codec };
+        // For text and bpchar, a codec that knows every text of TEXTS.
+        let is_text = matches!(codec.type_name(), "text" | "bpchar");
+        let codec = if is_text { codec.for_values(TEXTS).unwrap() } else { codec };
+        // char(n) pads its values, and bpchar reads them without the padding.
+        let padding = if codec.type_name() == "bpchar" { "  " } else { "" };
         let (min, max) = (codec.min_ordinal(), codec.max_ordinal());
         // uuid has 2^128 ordinals, one more than a u128 holds: then every
         // drawn number is an offset.
@@ -754,7 +805,7 @@ proptest! {
                 codec.text(min.checked_add_unsigned(offset).unwrap()).unwrap()
             })
             .collect();
-        let items: Vec<Option<String>> = texts.iter().cloned().map(Some).collect();
+        let items: Vec<Option<String>> = texts.iter().map(|text| Some(format!("{text}{padding}"))).collect();
         prop_assert_eq!(parse_values(&array_out(&items, lower), &codec).unwrap(), texts);
     }
 

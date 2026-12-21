@@ -13,6 +13,8 @@ _REQUIRED: Final = ("column", "type", "partitions", "null_rows", "mcv", "histogr
 _OPTIONAL: Final = ("scale", "collate", "source")
 # The one collation that predicates can name: the order of a text's bytes.
 BYTE_ORDER: Final = "C"
+# The types whose order depends on a collation, so that an input can have collate.
+_ORDERED_BY_COLLATION: Final = frozenset({"text", "bpchar"})
 
 
 @dataclass(frozen=True)
@@ -88,8 +90,8 @@ def parse_input(data: object) -> PlanInput:
 def _check_collate(fields: dict[str, Any]) -> None:
     if "collate" not in fields:
         return
-    if fields["type"] != "text":
-        _fail("unsupported_type", f"collate is only for text, not {fields['type']}")
+    if fields["type"] not in _ORDERED_BY_COLLATION:
+        _fail("unsupported_type", f"collate is only for text and bpchar, not {fields['type']}")
     if fields["collate"] != BYTE_ORDER:
         _fail("unsupported_type", f"collate must be {BYTE_ORDER!r}, the order of the bytes")
 

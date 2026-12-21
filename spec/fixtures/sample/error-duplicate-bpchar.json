@@ -1,0 +1,26 @@
+{
+  "description": "ab and ab followed by a space are one bpchar value, so the sample has it twice.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 2,
+    "rows_estimate": 100,
+    "sample_null_rows": 0,
+    "sample_values": [
+      {
+        "value": "ab",
+        "rows": 1
+      },
+      {
+        "value": "ab ",
+        "rows": 2
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "error": {
+      "code": "duplicate_value"
+    }
+  }
+}

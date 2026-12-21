@@ -4,8 +4,8 @@ Every type the planner can split maps each value to an integer, its ordinal,
 so that the order of ordinals is the order of the values (spec section 2).
 The planner works on ordinals only; a codec reads values from PostgreSQL's
 text form and writes them back to text and to SQL literals. The ordinal of a
-``text`` value, or of a ``numeric`` without a declared scale, depends on the
-other values of the input, so its codec is built from them, with
+``text`` or ``bpchar`` value, or of a ``numeric`` without a declared scale,
+depends on the other values of the input, so its codec is built from them, with
 :meth:`Codec.for_values`.
 
 >>> from skewsplit.core.codecs import codec_for
@@ -105,7 +105,7 @@ class Codec(ABC):
     def for_values(self, texts: Iterable[str]) -> Codec:  # noqa: ARG002 -- subclasses use them
         """Return the codec for an input that holds these values.
 
-        Only ``text`` and ``numeric`` without a scale have ordinals that depend
+        Only ``text``, ``bpchar`` and ``numeric`` without a scale have ordinals that depend
         on the input; the codec of any other type is returned as it is, and does
         not read the values.
 
@@ -581,16 +581,18 @@ class TextCodec(Codec):
     split point is a text of the input (spec section 2, ADR 0007).
     """
 
+    _TYPE_NAME = "text"
+
     def __init__(self, texts: Iterable[str] = ()) -> None:
         """Create the codec for an input that holds ``texts``, in any order."""
-        super().__init__("text", 0, -1, "text without U+0000 or an unpaired surrogate")
+        super().__init__(self._TYPE_NAME, 0, -1, "text without U+0000 or an unpaired surrogate")
         self._texts = sorted({self.canonical(text) for text in texts})
         self._positions = {text: position for position, text in enumerate(self._texts)}
         self.max_ordinal = len(self._texts) - 1
 
     def for_values(self, texts: Iterable[str]) -> Codec:
         """Return the codec for an input that holds these texts."""
-        return TextCodec(texts)
+        return type(self)(texts)
 
     def canonical(self, text: str) -> str:
         """Return the text itself, which need not be one of the codec's texts."""
@@ -615,7 +617,9 @@ class TextCodec(Codec):
         return f"'{text}'"
 
     def _parse(self, text: str) -> int | None:
-        return self._positions.get(text, len(self._texts)) if _is_text(text) else None
+        if not _is_text(text):
+            return None
+        return self._positions.get(self.canonical(text), len(self._texts))
 
     def _format(self, ordinal: int) -> str:
         return self._texts[ordinal]
@@ -626,6 +630,22 @@ class TextCodec(Codec):
     def _out_of_range(self, what: str) -> SpecError:
         message = f"{what} is not among the {len(self._texts)} distinct texts of the input"
         return SpecError("value_out_of_range", message)
+
+
+class BpcharCodec(TextCodec):
+    """``bpchar``, as ``char(n)``: a ``text`` value without the spaces at its end.
+
+    PostgreSQL pads these values with spaces and compares them without the
+    spaces (U+0020) at their ends, so ``ab`` and ``ab  `` are one value. The
+    values without those spaces are ordered and given ordinals as ``text``
+    (spec section 2, ADR 0010).
+    """
+
+    _TYPE_NAME = "bpchar"
+
+    def canonical(self, text: str) -> str:
+        """Return the text without its trailing spaces; it need not be one of the codec's values."""
+        return super().canonical(text).rstrip(" ")
 
 
 def _is_text(text: str) -> bool:
@@ -686,6 +706,7 @@ _FIXED: Final[dict[str, Codec]] = {
     "float4": FloatCodec("float4", 8, 23, 6),
     "float8": FloatCodec("float8", 11, 52, 15),
     "text": TextCodec(),
+    "bpchar": BpcharCodec(),
 }
 TYPE_NAMES: Final = (*_FIXED, "numeric")
 
@@ -697,7 +718,7 @@ def _unsupported_type(message: str) -> SpecError:
 def codec_for(type_name: str, scale: int | None) -> Codec:
     """Return the codec for a column type and, for ``numeric`` only, its scale.
 
-    The codecs of ``text`` and of ``numeric`` without a scale know no values
+    The codecs of ``text``, ``bpchar`` and ``numeric`` without a scale know no values
     yet: :meth:`Codec.for_values` gives the one for an input.
 
     Raises:

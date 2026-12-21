@@ -5,7 +5,7 @@
     "type": "int8"
   },
   "expected": {
-    "spec_version": "1.5",
+    "spec_version": "1.6",
     "values": [
       "42"
     ]

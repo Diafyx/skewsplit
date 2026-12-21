@@ -64,6 +64,7 @@ TYPES = (
     "float4",
     "float8",
     "text",
+    "bpchar",
 )
 # Names that need quoting, and the first and last character of the ranges
 # that Python's repr escapes.
@@ -191,7 +192,7 @@ def column_and_type(draw: st.DrawFn) -> tuple[dict[str, Any], Codec]:
     if scale is not None:
         data["scale"] = scale
     codec = codec_for(type_name, scale)
-    if type_name == "text":
+    if type_name in {"text", "bpchar"}:
         codec = codec.for_values(draw(st.sets(text_values, min_size=12, max_size=40)))
     elif type_name == "numeric" and scale is None:
         codec = codec.for_values(draw(st.sets(numeric_values, min_size=12, max_size=40)))
@@ -199,8 +200,8 @@ def column_and_type(draw: st.DrawFn) -> tuple[dict[str, Any], Codec]:
 
 
 def _maybe_collate(draw: st.DrawFn, data: dict[str, Any]) -> None:
-    """Let the predicates of a text column compare with COLLATE "C", in half of the inputs."""
-    if data["type"] == "text" and draw(st.booleans()):
+    """Let a text or bpchar column compare with COLLATE "C", in half of the inputs."""
+    if data["type"] in {"text", "bpchar"} and draw(st.booleans()):
         data["collate"] = "C"
 
 

@@ -1,0 +1,58 @@
+{
+  "description": "A sample of a char(3) column with padded values. Without trailing spaces they are b, a followed by a tab, a, and the empty text. b, with 3 of the 6 rows, is common, with 3 * 100 / 6 = 50 rows; the histogram's bounds are the other three in order, and the input has no trailing spaces.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 2,
+    "rows_estimate": 100,
+    "sample_null_rows": 0,
+    "sample_values": [
+      {
+        "value": "b  ",
+        "rows": 3
+      },
+      {
+        "value": "a\t ",
+        "rows": 1
+      },
+      {
+        "value": "a  ",
+        "rows": 1
+      },
+      {
+        "value": "   ",
+        "rows": 1
+      }
+    ]
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "input": {
+      "column": "code",
+      "type": "bpchar",
+      "partitions": 2,
+      "null_rows": 0,
+      "mcv": [
+        {
+          "value": "b",
+          "rows": 50
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "",
+          "a",
+          "a\t"
+        ],
+        "rows": 50
+      },
+      "source": {
+        "statistics": "sample",
+        "rows_estimate": 100,
+        "sample_rows": 6,
+        "unestimated_rows": 0,
+        "warnings": []
+      }
+    }
+  }
+}

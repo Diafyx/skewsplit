@@ -1,0 +1,61 @@
+{
+  "description": "collate is allowed for bpchar: every comparison has COLLATE \"C\". In byte order: B 0, a 1, b 2. Two buckets of 100 rows; the split point is a.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "collate": "C",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [],
+    "histogram": {
+      "bounds": [
+        "B  ",
+        "a  ",
+        "b  "
+      ],
+      "rows": 200
+    }
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "column": "code",
+    "type": "bpchar",
+    "requested_partitions": 2,
+    "planned_partitions": 2,
+    "rows": {
+      "total": 200,
+      "null": 0,
+      "non_null": 200
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"code\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "a"
+        },
+        "sql": "\"code\" COLLATE \"C\" < 'a'",
+        "estimated_rows": 100
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "a"
+        },
+        "upper": null,
+        "sql": "\"code\" COLLATE \"C\" >= 'a'",
+        "estimated_rows": 100
+      }
+    ],
+    "skew_score": 1.0,
+    "warnings": [],
+    "source": null
+  }
+}

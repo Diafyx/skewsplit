@@ -5,7 +5,7 @@
     "type": "float4"
   },
   "expected": {
-    "spec_version": "1.5",
+    "spec_version": "1.6",
     "values": [
       "1e-45",
       "1.2621775e-29",

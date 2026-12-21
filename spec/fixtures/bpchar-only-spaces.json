@@ -1,0 +1,77 @@
+{
+  "description": "A value of only spaces is the empty text, the smallest value. It is dominant (500 * 3 >= 900) and gets the predicate = '', which matches every row of spaces; the range below it is empty. Skew score (2 * 500 * 3 * 1000 + 900) / 1800 = 1667.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 3,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "   ",
+        "rows": 500
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "abc",
+        "lmn",
+        "xyz"
+      ],
+      "rows": 400
+    }
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "column": "code",
+    "type": "bpchar",
+    "requested_partitions": 3,
+    "planned_partitions": 3,
+    "rows": {
+      "total": 900,
+      "null": 0,
+      "non_null": 900
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"code\" IS NULL",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": ""
+        },
+        "sql": "\"code\" < ''",
+        "estimated_rows": 0
+      },
+      {
+        "kind": "value",
+        "value": "",
+        "sql": "\"code\" = ''",
+        "estimated_rows": 500
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": ""
+        },
+        "upper": null,
+        "sql": "\"code\" > ''",
+        "estimated_rows": 400
+      }
+    ],
+    "skew_score": 1.667,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "",
+        "rows": 500
+      }
+    ],
+    "source": null
+  }
+}

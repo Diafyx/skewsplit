@@ -359,10 +359,12 @@ pub fn parse_input(data: &Value) -> Result<PlanInput, SpecError> {
     })
 }
 
-/// Check the input's `collate`, which only `text` can have.
+/// Check the input's `collate`, which only `text` and `bpchar` can have.
 fn check_collate(type_name: &str, collate: Option<&str>) -> Result<(), SpecError> {
     let message = match collate {
-        Some(_) if type_name != "text" => format!("collate is only for text, not {type_name}"),
+        Some(_) if !matches!(type_name, "text" | "bpchar") => {
+            format!("collate is only for text and bpchar, not {type_name}")
+        }
         None | Some(BYTE_ORDER) => return Ok(()),
         Some(_) => format!("collate must be '{BYTE_ORDER}', the order of the bytes"),
     };

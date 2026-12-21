@@ -1,0 +1,26 @@
+{
+  "description": "ab and ab followed by two spaces are one bpchar value, as PostgreSQL compares char(n) without trailing spaces.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "ab",
+        "rows": 10
+      },
+      {
+        "value": "ab  ",
+        "rows": 20
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "error": {
+      "code": "duplicate_value"
+    }
+  }
+}

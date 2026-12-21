@@ -1,0 +1,22 @@
+{
+  "description": "A bpchar value, like a text, cannot hold U+0000, also before trailing spaces.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "a\u0000 ",
+        "rows": 10
+      }
+    ],
+    "histogram": null
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "error": {
+      "code": "invalid_value"
+    }
+  }
+}

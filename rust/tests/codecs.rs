@@ -464,6 +464,63 @@ fn text_literals_double_quotes_and_backslashes() {
 }
 
 #[test]
+fn a_bpchar_value_is_its_text_without_trailing_spaces() {
+    // Spec section 2, the bpchar example: a sorts before a followed by a tab,
+    // though as text "a " sorts after it.
+    let codec = codec("bpchar", None)
+        .for_values(["b ", "a\t", "a ", "  "])
+        .unwrap();
+    assert_eq!(codec.type_name(), "bpchar");
+    assert_eq!((codec.min_ordinal(), codec.max_ordinal()), (0, 3));
+    for (ordinal, text) in (0..).zip(["", "a", "a\t", "b"]) {
+        assert_eq!(codec.text(ordinal).unwrap(), text);
+    }
+    for (text, ordinal) in [
+        ("", 0),
+        ("   ", 0),
+        ("a", 1),
+        ("a  ", 1),
+        ("a\t", 2),
+        ("a\t ", 2),
+        ("b", 3),
+    ] {
+        assert_eq!(codec.parse(text).unwrap(), ordinal, "{text:?}");
+    }
+    assert_eq!(codec.literal(1).unwrap(), "'a'");
+    // Only U+0020 counts: a tab or a no-break space at the end stays.
+    assert_eq!(codec.canonical("x \t  ").unwrap(), "x \t");
+    assert_eq!(codec.canonical("x\u{a0} ").unwrap(), "x\u{a0}");
+    assert_eq!(codec.special_values(), [""; 0]);
+}
+
+#[test]
+fn a_bpchar_outside_the_input_is_out_of_range() {
+    let codec = codec("bpchar", None).for_values(["a"]).unwrap();
+    let error = codec.parse("b  ").unwrap_err();
+    assert_eq!(error.code(), ErrorCode::ValueOutOfRange);
+    assert_eq!(
+        error.message(),
+        "'b  ' is not among the 1 distinct texts of the input"
+    );
+}
+
+#[test]
+fn bpchar_with_a_nul_is_invalid() {
+    let codec = codec("bpchar", None);
+    for error in [
+        codec.parse("a\0 ").unwrap_err(),
+        codec.canonical("a\0 ").unwrap_err(),
+        codec.for_values(["a\0 "]).unwrap_err(),
+    ] {
+        assert_eq!(error.code(), ErrorCode::InvalidValue);
+        assert_eq!(
+            error.message(),
+            r"'a\x00 ' is not a valid bpchar value: expected text without U+0000 or an unpaired surrogate"
+        );
+    }
+}
+
+#[test]
 fn numeric_scale_limits_are_supported() {
     assert_eq!(codec("numeric", Some(0)).text(5).unwrap(), "5");
     let smallest = format!("-0.{}1", "0".repeat(999));
@@ -692,7 +749,7 @@ fn messages_quote_values_like_python() {
     let error = codec_for("jsonb", None).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, numeric"
+        "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, bpchar, numeric"
     );
     let error = codec("uuid", None).parse("x").unwrap_err();
     assert_eq!(

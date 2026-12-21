@@ -10,7 +10,7 @@
     "histogram": null
   },
   "expected": {
-    "spec_version": "1.5",
+    "spec_version": "1.6",
     "column": "ref",
     "type": "text",
     "requested_partitions": 3,

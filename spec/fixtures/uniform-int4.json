@@ -22,7 +22,7 @@
     }
   },
   "expected": {
-    "spec_version": "1.5",
+    "spec_version": "1.6",
     "column": "id",
     "type": "int4",
     "requested_partitions": 4,

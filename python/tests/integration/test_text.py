@@ -289,7 +289,7 @@ BUILTIN = ("ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8' LOC
 
 @pytest.fixture
 def other_databases(database: Database) -> Iterator[dict[str, str]]:
-    """Databases with other defaults, each with a text column ``v`` in a table ``t``."""
+    """Databases with other defaults, each with a text ``v`` and a char(4) ``w`` in ``t``."""
     options = {name: text for name, (text, _) in DATABASES.items()}
     options["latin1"] = "ENCODING 'LATIN1' LOCALE_PROVIDER libc LOCALE 'C'"
     with psycopg.connect(database.dsn, autocommit=True) as admin:
@@ -306,8 +306,8 @@ def other_databases(database: Database) -> Iterator[dict[str, str]]:
                 )
                 made[name] = full
                 with psycopg.connect(make_conninfo(database.dsn, dbname=full)) as conn:
-                    conn.execute("CREATE TABLE t (v text)")
-                    conn.execute("INSERT INTO t SELECT g FROM generate_series(1, 1000) AS g")
+                    conn.execute("CREATE TABLE t (v text, w char(4))")
+                    conn.execute("INSERT INTO t SELECT g, g FROM generate_series(1, 1000) AS g")
             yield {name: make_conninfo(database.dsn, dbname=full) for name, full in made.items()}
         finally:
             for full in made.values():
@@ -320,21 +320,23 @@ def test_the_default_collation_is_the_databases(other_databases: dict[str, str])
         if name == "latin1":
             continue
         with psycopg.connect(dsn, autocommit=True) as conn:
-            assert find_column(conn, "t", "v").collation == expected[name], name
-            result = plan(conn, "t", "v", 4, strategy="auto")
-            assert all(
-                ('COLLATE "C"' in predicate) is (expected[name] is not None)
-                for predicate in result.predicates[1:]
-            )
-            assert verify(conn, "t", "v", result.predicates).ok
+            for column in ("v", "w"):
+                assert find_column(conn, "t", column).collation == expected[name], name
+                result = plan(conn, "t", column, 4, strategy="auto")
+                assert all(
+                    ('COLLATE "C"' in predicate) is (expected[name] is not None)
+                    for predicate in result.predicates[1:]
+                )
+                assert verify(conn, "t", column, result.predicates).ok
 
 
 def test_text_in_another_encoding_gets_hash_predicates(other_databases: dict[str, str]) -> None:
     with psycopg.connect(other_databases["latin1"], autocommit=True) as conn:
-        with pytest.raises(CatalogError) as raised:
-            plan(conn, "t", "v", 4, strategy="sample")
-        assert raised.value.code == "unsupported_type"
-        result = plan(conn, "t", "v", 4, strategy="auto")
-        source: Any = result.source
-        assert source["auto"]["reason"] == "unsupported_type"
-        assert verify(conn, "t", "v", result.predicates).ok
+        for column in ("v", "w"):
+            with pytest.raises(CatalogError) as raised:
+                plan(conn, "t", column, 4, strategy="sample")
+            assert raised.value.code == "unsupported_type"
+            result = plan(conn, "t", column, 4, strategy="auto")
+            source: Any = result.source
+            assert source["auto"]["reason"] == "unsupported_type"
+            assert verify(conn, "t", column, result.predicates).ok

@@ -1,5 +1,5 @@
 {
-  "description": "collate is only for text.",
+  "description": "collate is only for text and bpchar.",
   "input": {
     "column": "ref",
     "type": "int4",

@@ -244,6 +244,9 @@ def test_rows_deleted_after_they_were_counted_leave_no_histogram() -> None:
         ("timestamptz", "s.v IS NOT NULL AND pg_catalog.isfinite(s.v)"),
         ("int2", "s.v IS NOT NULL"),
         ("int8", "s.v IS NOT NULL"),
+        ("text", "s.v IS NOT NULL"),
+        # The common values become char(n) values, which compare without trailing spaces.
+        ("bpchar", "s.v IS NOT NULL"),
     ],
 )
 def test_special_values_are_not_ordinary(type_name: str, ordinary: str) -> None:
@@ -394,20 +397,28 @@ def test_the_module_reads_its_resolution_when_called(monkeypatch: pytest.MonkeyP
 
 # A text column whose collation does not sort by bytes
 
-TEXT_ROW = (
-    *(16384, "r", "sales", "Orders", QUALIFIED, False, 25, -1, "text", True),
-    *("UTF8", "c", "en_US.utf8", None),
+
+def text_row(type_oid: int, sql_type: str) -> tuple[object, ...]:
+    return (
+        *(16384, "r", "sales", "Orders", QUALIFIED, False, type_oid, -1, sql_type, True),
+        *("UTF8", "c", "en_US.utf8", None),
+    )
+
+
+@pytest.mark.parametrize(
+    ("type_oid", "sql_type", "type_name"),
+    [(25, "text", "text"), (1042, "character(2)", "bpchar")],
 )
-
-
 @pytest.mark.parametrize(("indexed", "codes"), [(True, []), (False, ["collation_index_missing"])])
-def test_a_text_column_is_read_in_byte_order(*, indexed: bool, codes: list[str]) -> None:
-    results = (TEXT_ROW, None, (10, 9, 9), [("B", 4), ("b", 5)], (indexed,))
+def test_a_text_column_is_read_in_byte_order(
+    type_oid: int, sql_type: str, type_name: str, *, indexed: bool, codes: list[str]
+) -> None:
+    results = (text_row(type_oid, sql_type), None, (10, 9, 9), [("B", 4), ("b", 5)], (indexed,))
     fake = FakeConnection(*results)
     data = exact_distribution(conn_of(fake), QUALIFIED, "id")
     for query, _ in fake.queries[2:4]:
         assert 'FROM (SELECT "id" COLLATE "C" AS v FROM sales."Orders") AS s' in query
-    assert (data["type"], data["collate"]) == ("text", "C")
+    assert (data["type"], data["collate"]) == (type_name, "C")
     source: dict[str, Any] = data["source"]  # type: ignore[assignment]
     assert [warning["code"] for warning in source["warnings"]] == codes
     assert fake.results == []

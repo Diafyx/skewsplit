@@ -48,6 +48,7 @@ def relid(conn: psycopg.Connection[Any], table: str) -> int:
         ("c_uuid", "uuid", None),
         ("c_float", "float8", None),
         ("c_text", "text", None),
+        ("c_char", "bpchar", None),
         ("Mixed Case", "int4", None),
     ],
 )
@@ -73,7 +74,6 @@ def test_every_supported_type(
 @pytest.mark.parametrize(
     ("column", "sql_type"),
     [
-        ("c_char", "character(3)"),
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),
         ("c_array", "integer[]"),
@@ -93,7 +93,6 @@ def test_unsupported_types(
 @pytest.mark.parametrize(
     ("column", "sql_type"),
     [
-        ("c_char", "character(3)"),
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),
         ("c_array", "integer[]"),

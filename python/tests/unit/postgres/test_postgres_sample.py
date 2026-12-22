@@ -457,17 +457,27 @@ def test_the_statistics_strategy_checks_the_timeout_first(
 
 # A text column whose collation does not sort by bytes
 
-TEXT_ROW = (
-    *(16384, "r", "sales", "Orders", QUALIFIED, False, 25, -1, "text", True),
-    *("UTF8", "c", "en_US.utf8", None),
+
+def text_row(type_oid: int, sql_type: str) -> tuple[object, ...]:
+    return (
+        *(16384, "r", "sales", "Orders", QUALIFIED, False, type_oid, -1, sql_type, True),
+        *("UTF8", "c", "en_US.utf8", None),
+    )
+
+
+@pytest.mark.parametrize(
+    ("type_oid", "sql_type", "type_name"),
+    [(25, "text", "text"), (1042, "character(2)", "bpchar")],
 )
-
-
 @pytest.mark.parametrize(("indexed", "codes"), [(True, []), (False, ["collation_index_missing"])])
-def test_a_text_column_is_sampled_in_byte_order(*, indexed: bool, codes: list[str]) -> None:
+def test_a_text_column_is_sampled_in_byte_order(
+    type_oid: int, sql_type: str, type_name: str, *, indexed: bool, codes: list[str]
+) -> None:
     counted = [(None, 1), ("b", 5), ("B", 4)]
-    fake = FakeConnection(TEXT_ROW, None, explained(10), counted, (indexed,))
+    row = text_row(type_oid, sql_type)
+    fake = FakeConnection(row, None, explained(10), counted, (indexed,))
     result = plan_from_sample(conn_of(fake), QUALIFIED, "id", 2)
+    assert result.type_name == type_name
     assert 'FROM (SELECT "id" COLLATE "C" AS v FROM sales."Orders"' in fake.queries[3][0]
     assert result.predicates == [
         '"id" IS NULL',

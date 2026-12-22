@@ -43,7 +43,7 @@ CREATE TABLE {schema}.types (
   c_timestamptz timestamptz,
   c_text text COLLATE "C",
   c_varchar varchar(20) COLLATE "en-x-icu",
-  c_char char(3),
+  c_char char(3) COLLATE "C",
   c_uuid uuid,
   c_float double precision,
   c_boolean boolean,

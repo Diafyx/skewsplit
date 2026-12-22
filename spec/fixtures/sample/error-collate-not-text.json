@@ -1,5 +1,5 @@
 {
-  "description": "collate is only for text: the result is not a valid input of section 1.",
+  "description": "collate is only for text and bpchar: the result is not a valid input of section 1.",
   "input": {
     "column": "city",
     "type": "int4",

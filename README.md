@@ -414,9 +414,9 @@ combined plan has no estimates of its own, apart from each predicate's, so
 
 ## Text columns
 
-Ranges split `text` and `varchar` columns in byte order, the order of the `C`
-collation ([ADR 0007](docs/adr/0007-text-ranges.md)). What that means for a
-column depends on its collation:
+Ranges split `text`, `varchar` and `char(n)` columns in byte order, the order
+of the `C` collation ([ADR 0007](docs/adr/0007-text-ranges.md)). What that
+means for a column depends on its collation:
 
 - **It sorts by bytes**: `C`, `POSIX`, `C.UTF-8`, `pg_c_utf8` or `ucs_basic`.
   The predicates are plain, such as `"code" >= 'K'`, every strategy works, and
@@ -441,6 +441,14 @@ one is the database's default, which `\l` shows.
 
 Every split point is a value from the column, so a plan contains whole texts,
 however long they are.
+
+A `char(n)` column (`bpchar`) works the same way, with one difference.
+PostgreSQL pads its values with spaces and compares them without the spaces at
+their ends, so `'GB'` and `'GB '` are one value. The plan has the type `bpchar`,
+its values have no trailing spaces, and their order is the byte order of the
+values without them ([ADR 0010](docs/adr/0010-char-ranges.md)). Its index has
+the same rule: create it on `(code COLLATE "C")` for a column in another
+collation.
 
 ## Limitations
 
@@ -472,14 +480,14 @@ however long they are.
   partition's share, the plan warns `nulls_exceed_share`.
 - **Types.** Ranges split `smallint`, `integer`, `bigint`, `real`,
   `double precision`, `numeric`, `date`, `timestamp`, `timestamptz`, `uuid`,
-  which they split on its full 128-bit value, and `text` and `varchar` in a
-  UTF-8 database ([Text columns](#text-columns)). For a `numeric` without a
-  declared scale, the planner takes the most digits after the point among the
-  values it reads; when values are too large for that, it splits them by their
-  order alone, as for `text`
+  which they split on its full 128-bit value, and `text`, `varchar` and
+  `char(n)` in a UTF-8 database ([Text columns](#text-columns)). For a
+  `numeric` without a declared scale, the planner takes the most digits after
+  the point among the values it reads; when values are too large for that, it
+  splits them by their order alone, as for `text`
   ([ADR 0009](docs/adr/0009-numeric-without-scale.md)). Any other type, such
-  as `char(n)` or `citext`, is the error `unsupported_type`, unless you plan
-  hash predicates with `--method hash`, which work on any type.
+  as `citext`, `name` or `boolean`, is the error `unsupported_type`, unless you
+  plan hash predicates with `--method hash`, which work on any type.
 - **Floats.** `NaN`, `Infinity` and `-Infinity` are left out of the estimates,
   with the warning `special_values_left_out`, as for `numeric`; the predicates
   still read their rows. Inside a histogram bucket the estimate spreads rows

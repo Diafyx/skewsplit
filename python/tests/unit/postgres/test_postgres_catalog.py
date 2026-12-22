@@ -142,8 +142,10 @@ def error_of(*results: object, table: str = 'sales."Orders"', column: str = "id"
         (25, -1, ("text", None)),
         (1043, -1, ("text", None)),
         (1043, 24, ("text", None)),
-        # char(n) ignores trailing spaces, and name has its own comparison.
-        (1042, 7, None),
+        # char(n), and bpchar without a length: text without its trailing spaces.
+        (1042, 7, ("bpchar", None)),
+        (1042, -1, ("bpchar", None)),
+        # name has its own comparison.
         (19, -1, None),
         (16, -1, None),
         (1007, -1, None),
@@ -254,7 +256,7 @@ def test_a_missing_column() -> None:
 
 @pytest.mark.parametrize(
     ("type_oid", "typmod", "sql_type"),
-    [(16, -1, "boolean"), (1042, 7, "character(3)"), (1083, -1, "time without time zone")],
+    [(16, -1, "boolean"), (19, -1, "name"), (1083, -1, "time without time zone")],
 )
 def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
     error = error_of(catalog_row(type_oid=type_oid, typmod=typmod, sql_type=sql_type))
@@ -262,7 +264,7 @@ def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
     assert error.message == (
         f"column 'id' of sales.\"Orders\" is {sql_type}; skewsplit splits smallint, integer,"
         " bigint, real, double precision, numeric, date, timestamp, timestamp with time zone,"
-        " uuid, and text and character varying in a UTF-8 database"
+        " uuid, and text, character varying and character in a UTF-8 database"
     )
 
 
@@ -278,8 +280,9 @@ def test_a_numeric_without_a_declared_scale_is_split_without_one() -> None:
     [
         (16, -1, "boolean", ("boolean", None)),
         (2950, -1, "uuid", ("uuid", None)),
-        (1042, 24, "character(20)", ("character(20)", None)),
+        (1083, -1, "time without time zone", ("time without time zone", None)),
         # A type the planner can split keeps its spec name and scale.
+        (1042, 24, "character(20)", ("bpchar", None)),
         (1700, -1, "numeric", ("numeric", None)),
         (1700, numeric_typmod(10, 2), "numeric(10,2)", ("numeric", 2)),
         (23, -1, "integer", ("int4", None)),
@@ -357,31 +360,32 @@ def test_which_collations_sort_by_bytes(provider: str, locale: str, *, expected:
         (("c", "en_US.utf8", None), "en_US.utf8"),
     ],
 )
-@pytest.mark.parametrize("type_oid", [25, 1043])
+@pytest.mark.parametrize(
+    ("type_oid", "type_name"), [(25, "text"), (1043, "text"), (1042, "bpchar")]
+)
 def test_a_text_column_keeps_a_collation_that_does_not_sort_by_bytes(
-    type_oid: int, order: tuple[str, str, str | None], collation: str | None
+    type_oid: int, type_name: str, order: tuple[str, str, str | None], collation: str | None
 ) -> None:
     _, conn = connect(catalog_row(type_oid=type_oid, sql_type="text", collation=order))
     found = find_column(conn, 'sales."Orders"', "id")
-    assert (found.type_name, found.splittable, found.collation) == ("text", True, collation)
+    assert (found.type_name, found.splittable, found.collation) == (type_name, True, collation)
 
 
-def test_text_in_another_encoding_is_for_hash_predicates_only() -> None:
+@pytest.mark.parametrize(
+    ("type_oid", "sql_type"), [(1043, "character varying(20)"), (1042, "character(3)")]
+)
+def test_text_in_another_encoding_is_for_hash_predicates_only(type_oid: int, sql_type: str) -> None:
     row = catalog_row(
-        type_oid=1043,
-        sql_type="character varying(20)",
+        type_oid=type_oid,
+        sql_type=sql_type,
         encoding="LATIN1",
         collation=("c", "en_US", None),
     )
     error = error_of(row)
     assert error.code == "unsupported_type"
-    assert "is character varying(20); skewsplit splits" in error.message
+    assert f"is {sql_type}; skewsplit splits" in error.message
     found = find_column(connect(row)[1], "t", "id", any_type=True)
-    assert (found.type_name, found.splittable, found.collation) == (
-        "character varying(20)",
-        False,
-        None,
-    )
+    assert (found.type_name, found.splittable, found.collation) == (sql_type, False, None)
 
 
 def test_a_number_can_be_split_in_any_encoding() -> None:
@@ -452,7 +456,14 @@ def test_a_column_without_an_index_in_byte_order_warns() -> None:
     ]
     [(query, params)] = fake.queries
     assert "pg_index" in query
-    assert params == {"relid": 16384, "column": 'a "b"'}
+    assert params == {"relid": 16384, "column": 'a "b"', "family": "text_ops"}
+
+
+def test_a_char_column_looks_for_an_index_of_its_own_operator_family() -> None:
+    fake, conn = connect((True,))
+    assert index_warnings(conn, replace(COLLATED, type_name="bpchar")) == []
+    [(_, params)] = fake.queries
+    assert params == {"relid": 16384, "column": 'a "b"', "family": "bpchar_ops"}
 
 
 def test_an_index_in_byte_order_does_not_warn() -> None:

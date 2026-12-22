@@ -1,6 +1,6 @@
 # skewsplit behaviour spec
 
-Spec version: **1.5**
+Spec version: **1.6**
 
 This is the contract every skewsplit implementation follows. Given the same
 input, every implementation produces the same output, byte for byte in each
@@ -61,7 +61,7 @@ The input is one JSON object:
 | `column` | The column name, unquoted. Not empty, and without the character U+0000 |
 | `type` | One of the types in [section 2](#2-types-and-ordinals) |
 | `scale` | Optional, for `numeric` only: the column's declared scale, 0 to 1000. Without it, the column has no declared scale ([section 2](#2-types-and-ordinals)) |
-| `collate` | Optional, for `text` only, and then always `"C"`: the predicates compare the column with `COLLATE "C"` ([section 5](#5-predicates)). Needed for a column whose collation does not sort by bytes |
+| `collate` | Optional, for `text` and `bpchar` only, and then always `"C"`: the predicates compare the column with `COLLATE "C"` ([section 5](#5-predicates)). Needed for a column whose collation does not sort by bytes |
 | `partitions` | `N`, the most predicates the plan may have besides the NULL predicate. 1 to 10000 |
 | `null_rows` | Rows where the column is NULL. At least 0 |
 | `mcv` | The most common values, each with its row count (at least 1). Values are distinct; the order does not matter. May be empty |
@@ -106,6 +106,7 @@ text and to SQL literals.
 | `float4` | The finite value's magnitude, with its sign | -2139095039 | 2139095039 |
 | `float8` | The finite value's magnitude, with its sign | -9218868437227405311 | 9218868437227405311 |
 | `text` | The value's position among the distinct texts of the input, from 0 | 0 | The number of distinct texts minus 1 |
+| `bpchar` | As `text`, on the values without their trailing spaces | 0 | The number of distinct values minus 1 |
 
 Call these `MIN` and `MAX` for the input's type. A value whose ordinal falls
 outside them is the error `value_out_of_range`.
@@ -151,6 +152,18 @@ An adapter gives `text` and `varchar` columns of a UTF-8 database the type
 other collation the input has `collate`, so that the predicates compare in
 that order whatever the column's collation is.
 
+A `bpchar` input is for a `char(n)` column, or a `bpchar` column without a
+length. PostgreSQL pads such values with spaces, and compares them without
+the spaces (U+0020) at their ends, so `'ab'` and `'ab  '` are one value. A
+`bpchar` value is therefore its text without its trailing spaces, and these
+values are ordered and given ordinals as `text` values are. This is not the
+order of the padded texts: as `char(2)`, `'a'` is stored as `'a '` and sorts
+before `a` followed by a tab (U+0009), which as text sorts before `'a '`.
+Everything this spec says about the order of `text`, its collation and
+`collate`, its literals, and the strategies for it holds for `bpchar` too.
+An adapter gives `char(n)` and `bpchar` columns of a UTF-8 database the type
+`bpchar` ([ADR 0010](../docs/adr/0010-char-ranges.md)).
+
 A `numeric` input without `scale` is for a column with no declared scale,
 whose values can have any number of digits after the point. Its ordinals
 depend on the values of the input, those in `mcv` and in the histogram's
@@ -189,6 +202,7 @@ the error `invalid_value`. Output values use the same form.
 | `uuid` | `[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`: 32 lowercase hexadecimal digits in groups of 8, 4, 4, 4 and 12 | `a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11` |
 | `float4`, `float8` | The shortest digits closer to the value than to any other float, laid out as below; `-0` reads as 0. Output writes 0 as `0` | `0.1`, `-2.5`, `1e+06` (`float4`), `1000000` (`float8`), `1.5e-07` |
 | `text` | Any text, the empty one included, without the character U+0000 and without an unpaired surrogate, which JSON can spell (`"\ud800"`) but which is no character. The value is the text itself | `ORD-000123`, `it's` |
+| `bpchar` | The form of `text`. The value is the text without the spaces (U+0020) at its end, and output has none | `"GB   "` reads as `GB`, and `"   "` as the empty text |
 
 An implementation whose strings cannot hold an unpaired surrogate may refuse
 the whole input as invalid JSON instead.
@@ -264,6 +278,11 @@ cannot appear in the input. Section 6 explains why the predicates still cover su
   `0.10` (written `0.1`). `float4` `1e+39` is `value_out_of_range`.
 - In an input with the `text` values `b`, `B`, `bc`, `é` and the empty text,
   the empty text has ordinal 0, `B` 1, `b` 2, `bc` 3 and `é` 4.
+- In a `bpchar` input with the values `"b "`, `"a\t"`, `"a "` and `"  "`, the
+  values are `b`, `a` followed by a tab, `a`, and the empty text. The empty
+  text has ordinal 0, `a` 1, `a` followed by a tab 2, and `b` 3. The values
+  `"a"` and `"a "` in one input are one value, so in `mcv` they are
+  `duplicate_value`.
 
 ### Why integers
 
@@ -436,13 +455,15 @@ Its upper end is a split point or a dominant value (`<`), or open.
   PostgreSQL compares with a `float4` column as `float8`, and `0.1` as a
   `float4` is not equal to `0.1` as a `float8`, so `c = 0.1` would match no
   row.
-- A `text` value is quoted, with every `'` inside doubled and no cast:
+- A `text` or `bpchar` value is quoted, with every `'` inside doubled and no cast:
   `'ORD-000123'`, `'it''s'`. If it contains a backslash, the literal also
   starts with `E`, and every backslash is doubled: `a\b` becomes `E'a\\b'`.
   Whether a backslash in a plain literal escapes the next character depends on
   the setting `standard_conforming_strings`; in an `E` literal it always does.
   So no text can end its literal early, whatever the setting. Every other
-  character is written as it is.
+  character is written as it is. A literal without a cast takes the type of
+  the column, so a `bpchar` literal compares as `char(n)`, trailing spaces
+  ignored.
 - When the input has `collate`, the column in every comparison is followed by
   `COLLATE "C"`: `"c" COLLATE "C" >= 'a' AND "c" COLLATE "C" < 'b'`.
   `c IS NULL` and `c IS NOT NULL` stay as they are.
@@ -493,8 +514,8 @@ Take any row. Its column value is NULL or not.
   `c IS NOT NULL` matches every value.
 
 This uses only that the comparison operators order the column type totally,
-which holds for every supported type in PostgreSQL, and for `text` in the
-collation that the predicates compare in. It does not depend on the
+which holds for every supported type in PostgreSQL, and for `text` and
+`bpchar` in the collation that the predicates compare in. It does not depend on the
 statistics: values that the statistics never saw (for `text`, every text
 between two neighbouring ones of the input), rows added after planning,
 and PostgreSQL's special values (`infinity`, `-infinity`, and `NaN` for
@@ -582,12 +603,12 @@ fixture has exactly one.
 |------|------|
 | `invalid_input` | The input is not an object of the shape in section 1: a field is missing, has the wrong JSON type, or is not known |
 | `invalid_column` | The column name is empty or contains U+0000 |
-| `unsupported_type` | The type is not in section 2; `scale` is given for a type other than `numeric`, or is outside 0 to 1000; `collate` is given for a type other than `text`, or is not `C` |
+| `unsupported_type` | The type is not in section 2; `scale` is given for a type other than `numeric`, or is outside 0 to 1000; `collate` is given for a type other than `text` and `bpchar`, or is not `C` |
 | `invalid_partitions` | `partitions` is not between 1 and 10000 |
 | `invalid_rows` | A row count is negative, an `mcv` row count is 0, or `total_rows` exceeds 2^63 - 1. When converting a sample (section 14), also a sampled count out of its range |
 | `invalid_value` | A value is not in the text form of its type |
 | `value_out_of_range` | A value's ordinal is outside the type's range |
-| `duplicate_value` | Two `mcv` entries have the same value |
+| `duplicate_value` | Two `mcv` entries have the same value once read, such as `1.5` and `1.50` for `numeric` without `scale`, or `"ab"` and `"ab "` for `bpchar` |
 | `invalid_histogram` | Fewer than 2 bounds, bounds out of order, or a bound equal to a value in `mcv` |
 | `invalid_array` | Only when reading array text (section 12): the text is not in its format, or has a NULL element |
 | `invalid_statistics` | Only when converting statistics (section 13): a number is not in its form, a fraction is above 1, `reltuples` is empty, the common values and their frequencies do not pair up, or a special value is inside the histogram |
@@ -601,7 +622,7 @@ A plan is one JSON object. For the input in section 1:
 
 ```json
 {
-  "spec_version": "1.5",
+  "spec_version": "1.6",
   "column": "customer_id",
   "type": "int4",
   "requested_partitions": 4,
@@ -637,7 +658,7 @@ A plan is one JSON object. For the input in section 1:
 - `skew_score` is a JSON number equal to `k / 1000`, or `null`.
 - `source` is the input's `source`, or `null` when the input has none.
 - The order of keys in an object does not matter; the order of arrays does.
-- An error is the object `{"spec_version": "1.5", "error": {"code": ..., "message": ...}}`.
+- An error is the object `{"spec_version": "1.6", "error": {"code": ..., "message": ...}}`.
 
 ## 11. Versioning
 
@@ -665,6 +686,7 @@ A reader of version `X.Y` reads every plan of version `X.Z` with `Z ≤ Y`.
 | 1.3 | [Section 2](#2-types-and-ordinals): `float4` and `float8` columns, split into ranges on their finite values, with `NaN`, `Infinity` and `-Infinity` as special values ([ADR 0006](../docs/adr/0006-float-ranges.md)) |
 | 1.4 | [Section 2](#2-types-and-ordinals): `text` columns, split into ranges in byte order on the texts of the input. [Section 1](#1-input): the optional field `collate`. [Section 17](#17-choosing-a-strategy): the reason `collation_not_bytes` ([ADR 0007](../docs/adr/0007-text-ranges.md)) |
 | 1.5 | [Section 2](#2-types-and-ordinals): `numeric` columns without a declared scale, split into ranges with the input scale, or on the positions of the input's values when a value does not fit in 128 bits. [Section 1](#1-input): `scale` is optional for `numeric` ([ADR 0009](../docs/adr/0009-numeric-without-scale.md)) |
+| 1.6 | [Section 2](#2-types-and-ordinals): `bpchar` columns (`char(n)`), split into ranges as `text`, on their values without trailing spaces. [Section 1](#1-input): `collate` is allowed for `bpchar` ([ADR 0010](../docs/adr/0010-char-ranges.md)) |
 
 The fixtures in `spec/fixtures/` belong to the version in this file. A change
 to the spec changes the fixtures in the same pull request. Once a release
@@ -722,6 +744,7 @@ element must be a value of the type: the error is `invalid_value` or
 | `{1,NULL}` | `int4` | `invalid_array` |
 | `{"NULL"}` | `int4` | `invalid_value`: a quoted `NULL` is the text `NULL`, not a NULL element |
 | `{"NULL","",a,"it's \"b\\c\""}` | `text` | `NULL`, the empty text, `a`, `it's "b\c"` |
+| `{"   ","GB ","a b"}` | `bpchar` | the empty text, `GB`, `a b` |
 | `{1, 2}` | `int4` | `invalid_array`: PostgreSQL never prints the space |
 
 The cases in `spec/fixtures/pg-array/` check this section.
@@ -733,10 +756,10 @@ The PostgreSQL adapters build the input of section 1 from `pg_stats`, which
 conversion, so that every implementation builds the same input from the same
 statistics.
 
-PostgreSQL sorts `histogram_bounds` in the column's collation. So for `text`,
-this section is only for a column that sorts by bytes (section 2), and its
-conversion input has no `collate`. For any other text column, an adapter uses
-section 14 or 15.
+PostgreSQL sorts `histogram_bounds` in the column's collation. So for `text`
+and `bpchar`, this section is only for a column that sorts by bytes
+(section 2), and its conversion input has no `collate`. For any other such
+column, an adapter uses section 14 or 15.
 
 **Conversion input.** One JSON object:
 
@@ -774,7 +797,7 @@ Values are read as in section 12 and written in the output form of section 2.
 
 **Special values.** For `date`, `timestamp` and `timestamptz` these are
 `infinity` and `-infinity`; for `numeric`, `float4` and `float8`, `NaN`,
-`Infinity` and `-Infinity`. The integer types, `uuid` and `text` have none: the
+`Infinity` and `-Infinity`. The integer types, `uuid`, `text` and `bpchar` have none: the
 text `NaN` is a text like any other. Special values have no ordinal
 (section 2), so they are left out of the estimate, although the predicates
 still cover their rows (section 6):
@@ -1020,7 +1043,7 @@ statistics target) and a cap `C` on the rows it reads (10 × `s` by default).
 3. At most `C` sampled rows are read, and only each distinct value and its
    count reach the client:
    `SELECT v::text, count(*) FROM (SELECT column AS v FROM table TABLESAMPLE ... LIMIT C) AS s GROUP BY v`.
-   For a text column that does not sort by bytes, `column COLLATE "C"` takes
+   For a `text` or `bpchar` column that does not sort by bytes, `column COLLATE "C"` takes
    the place of `column`, so that texts which its own collation calls equal
    are counted apart, as the predicates tell them apart.
 4. `T` is `n` when every row was read, and `n × 100 / p`, rounded half up,
@@ -1085,8 +1108,8 @@ takes far longer than sections 13 and 14.
    fraction for position `p` is `(p + 0.5) / h`. Its floating-point rounding
    cannot move it to another position while `h` is below 2^51.
 
-For a text column that does not sort by bytes, every query groups, compares
-and sorts `column COLLATE "C"`, and the input has `collate`.
+For a `text` or `bpchar` column that does not sort by bytes, every query
+groups, compares and sorts `column COLLATE "C"`, and the input has `collate`.
 
 **Result.** The input of section 1, with the NULL rows counted in step 1,
 `mcv` and the histogram above, and this `source`:
@@ -1231,7 +1254,7 @@ The first row of this table that applies chooses:
 |--------|------|----------|
 | `unsupported_type` | The column's type is not in section 2, and the caller did not ask for ranges | hash predicates |
 | `filter_given` | The read is filtered ([section 18](#18-filtered-reads)), and the statistics describe the whole table | sample |
-| `collation_not_bytes` | The column is `text` and does not sort by bytes (section 2), so its statistics are in another order (section 13) | sample |
+| `collation_not_bytes` | The column is `text` or `bpchar` and does not sort by bytes (section 2), so its statistics are in another order (section 13) | sample |
 | `statistics_missing` | Reading the statistics fails with the error that `ANALYZE` must run first (section 13, Reading the statistics) | sample |
 | `statistics_stale` | The converted statistics have the warning `stale_statistics`: more than a tenth of the rows changed since `ANALYZE` | sample |
 | `statistics_unchecked` | `modified_since_analyze` is `null`, so the changes since `ANALYZE` are not known, as for a table with partitions or inheritance children | sample |

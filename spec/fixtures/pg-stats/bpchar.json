@@ -1,0 +1,52 @@
+{
+  "description": "A char(3) column: pg_stats prints the common values and the bounds padded to 3 characters, and the input has them without their trailing spaces. 1000 rows: 50 NULL, 300 GB, 150 US, and 500 in the histogram.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 4,
+    "reltuples": [
+      "1000"
+    ],
+    "null_frac": "0.05",
+    "most_common_vals": "{\"GB \",\"US \"}",
+    "most_common_freqs": "{0.3,0.15}",
+    "histogram_bounds": "{\"AT \",\"DE \",\"FR \",\"IT \",\"NL \"}",
+    "modified_since_analyze": 0
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "input": {
+      "column": "code",
+      "type": "bpchar",
+      "partitions": 4,
+      "null_rows": 50,
+      "mcv": [
+        {
+          "value": "GB",
+          "rows": 300
+        },
+        {
+          "value": "US",
+          "rows": 150
+        }
+      ],
+      "histogram": {
+        "bounds": [
+          "AT",
+          "DE",
+          "FR",
+          "IT",
+          "NL"
+        ],
+        "rows": 500
+      },
+      "source": {
+        "statistics": "pg_stats",
+        "rows_estimate": 1000,
+        "unestimated_rows": 0,
+        "modified_since_analyze": 0,
+        "warnings": []
+      }
+    }
+  }
+}

@@ -32,9 +32,9 @@
   "$defs": {
     "count": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
     "value": {"type": "string"},
-    "type": {"enum": ["int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz", "uuid", "float4", "float8", "text"]},
+    "type": {"enum": ["int2", "int4", "int8", "numeric", "date", "timestamp", "timestamptz", "uuid", "float4", "float8", "text", "bpchar"]},
     "scale": {"type": "integer", "minimum": 0, "maximum": 1000},
-    "spec_version": {"const": "1.5"},
+    "spec_version": {"const": "1.6"},
     "input": {
       "description": "A valid planner input (spec section 1).",
       "type": "object",
@@ -77,7 +77,7 @@
       "additionalProperties": false,
       "$ref": "#/$defs/scale_only_for_numeric",
       "if": {"required": ["collate"]},
-      "then": {"properties": {"type": {"const": "text"}}}
+      "then": {"properties": {"type": {"enum": ["text", "bpchar"]}}}
     },
     "scale_only_for_numeric": {
       "if": {"required": ["scale"]},

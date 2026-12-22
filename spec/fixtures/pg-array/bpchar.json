@@ -1,0 +1,15 @@
+{
+  "description": "char(3) values as pg_stats prints them, padded and quoted: each is read without its trailing spaces, so three spaces are the empty text. The space inside a b stays.",
+  "input": {
+    "text": "{\"   \",\"GB \",\"a b\"}",
+    "type": "bpchar"
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "values": [
+      "",
+      "GB",
+      "a b"
+    ]
+  }
+}

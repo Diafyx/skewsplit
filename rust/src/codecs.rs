@@ -7,8 +7,9 @@
 //! Ordinals are `i128`. A `uuid` ordinal is its 128-bit number minus 2^127,
 //! so `uuid` ordinals fill the whole range of `i128`. A `float4` or `float8`
 //! ordinal is the finite value's sign and magnitude bits. A `text` ordinal is
-//! the text's position among the texts of the input, and a `numeric` without
-//! a declared scale has ordinals from the input's values too, so their codecs
+//! the text's position among the texts of the input, as is a `bpchar` one,
+//! without the spaces at the end of the value, and a `numeric` without a
+//! declared scale has ordinals from the input's values too, so their codecs
 //! are built from those values, with [`Codec::for_values`].
 //!
 //! ```
@@ -34,7 +35,7 @@ pub const INT64_MAX: i128 = i64::MAX as i128;
 /// The largest `numeric` scale.
 pub const MAX_SCALE: u32 = 1000;
 /// The supported types, in the order error messages list them.
-pub const TYPE_NAMES: [&str; 11] = [
+pub const TYPE_NAMES: [&str; 12] = [
     "int2",
     "int4",
     "int8",
@@ -45,6 +46,7 @@ pub const TYPE_NAMES: [&str; 11] = [
     "float4",
     "float8",
     "text",
+    "bpchar",
     "numeric",
 ];
 
@@ -102,8 +104,9 @@ enum Kind {
     /// `float4` (`false`) and `float8` (`true`): the magnitude of a finite
     /// value, the bits of its absolute value, with the value's sign.
     Float(bool),
-    /// `text`: the position among the input's distinct texts, which are here
-    /// in the order of their bytes.
+    /// `text` and `bpchar`: the position among the input's distinct texts,
+    /// which are here in the order of their bytes. A `bpchar` text has no
+    /// spaces at its end.
     Text(Vec<String>),
 }
 
@@ -132,8 +135,8 @@ pub struct Codec {
 
 /// Return the codec for a column type and, for `numeric` only, its scale.
 ///
-/// The codecs of `text` and of `numeric` without a scale know no values yet:
-/// [`Codec::for_values`] gives the one for an input.
+/// The codecs of `text`, `bpchar` and `numeric` without a scale know no
+/// values yet: [`Codec::for_values`] gives the one for an input.
 ///
 /// # Errors
 ///
@@ -176,7 +179,8 @@ pub fn codec_for(type_name: &str, scale: Option<i64>) -> Result<Codec, SpecError
             1 - FLOAT8_INFINITY,
             FLOAT8_INFINITY - 1,
         ),
-        "text" => Codec::texts(Vec::new()),
+        "text" => Codec::texts("text", Vec::new()),
+        "bpchar" => Codec::texts("bpchar", Vec::new()),
         _ => {
             return Err(unsupported_type(format!(
                 "type {} is not supported; expected one of {}",
@@ -221,11 +225,23 @@ impl Codec {
         Self::new(type_name, Kind::Timestamp(suffix), low, high)
     }
 
-    /// `text`, for an input with these texts: sorted, and each only once.
-    fn texts(texts: Vec<String>) -> Self {
+    /// `text` or `bpchar`, for an input with these texts: sorted, and each
+    /// only once.
+    fn texts(type_name: &'static str, texts: Vec<String>) -> Self {
         // A Vec never has more elements than an i128 can count.
         let count = i128::try_from(texts.len()).unwrap_or(i128::MAX);
-        Self::new("text", Kind::Text(texts), 0, count - 1)
+        Self::new(type_name, Kind::Text(texts), 0, count - 1)
+    }
+
+    /// A text as the codec orders it: a `bpchar` value without the spaces
+    /// (U+0020) at its end, which PostgreSQL ignores when it compares, and
+    /// any other text as it is.
+    fn text_value<'t>(&self, text: &'t str) -> &'t str {
+        if self.type_name == "bpchar" {
+            text.trim_end_matches(' ')
+        } else {
+            text
+        }
     }
 
     /// `numeric` without a declared scale, with these ordinals and limits.
@@ -240,9 +256,10 @@ impl Codec {
 
     /// The codec for an input that holds these values.
     ///
-    /// Only `text` and `numeric` without a scale have ordinals that depend on
-    /// the input. A text's ordinal is its position among the distinct texts,
-    /// in the order of their bytes. A `numeric`'s is the value times
+    /// Only `text`, `bpchar` and `numeric` without a scale have ordinals that
+    /// depend on the input. A text's ordinal is its position among the
+    /// distinct texts, in the order of their bytes, without the spaces at the
+    /// end of a `bpchar` value. A `numeric`'s is the value times
     /// 10^(input scale), or its position among the distinct values when a
     /// value does not fit in an `i128` that way. The codec of any other type
     /// is returned as it is, and does not read the values.
@@ -274,7 +291,7 @@ impl Codec {
             .into_iter()
             .map(|text| self.canonical(text))
             .collect::<Result<BTreeSet<String>, SpecError>>()?;
-        Ok(Self::texts(texts.into_iter().collect()))
+        Ok(Self::texts(self.type_name, texts.into_iter().collect()))
     }
 
     /// The codec of a `numeric` without a scale, for an input with these values.
@@ -379,8 +396,9 @@ impl Codec {
     }
 
     /// Return a value in its output form, as [`text`](Self::text) writes it.
-    /// A `text` value is its own output form, and need not be one of the
-    /// codec's texts. A `numeric` without a scale leaves out the zeros at the
+    /// A `text` value is its own output form, and a `bpchar` value is its text
+    /// without the spaces at its end; neither need be one of the codec's
+    /// texts. A `numeric` without a scale leaves out the zeros at the
     /// end of its digits after the point, and need not be one of the codec's
     /// values either.
     ///
@@ -399,7 +417,7 @@ impl Codec {
         if text.contains('\0') {
             return Err(self.invalid(text));
         }
-        Ok(text.to_owned())
+        Ok(self.text_value(text).to_owned())
     }
 
     /// The value of an ordinal as a message for people names it: a `text`
@@ -475,8 +493,9 @@ impl Codec {
             Kind::Float(double) => float_ordinal(text, double, self.max_ordinal),
             // A text that is not in the input is out of range.
             Kind::Text(ref texts) => (!text.contains('\0')).then(|| {
+                let value = self.text_value(text);
                 texts
-                    .binary_search_by(|known| known.as_str().cmp(text))
+                    .binary_search_by(|known| known.as_str().cmp(value))
                     .map_or(self.max_ordinal + 1, |position| {
                         i128::try_from(position).unwrap_or(i128::MAX)
                     })

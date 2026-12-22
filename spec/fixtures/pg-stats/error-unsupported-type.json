@@ -14,7 +14,7 @@
     "modified_since_analyze": null
   },
   "expected": {
-    "spec_version": "1.5",
+    "spec_version": "1.6",
     "error": {
       "code": "unsupported_type"
     }

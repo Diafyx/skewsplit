@@ -1,0 +1,29 @@
+{
+  "description": "The bound ab followed by two spaces is the common value ab.",
+  "input": {
+    "column": "code",
+    "type": "bpchar",
+    "partitions": 2,
+    "null_rows": 0,
+    "mcv": [
+      {
+        "value": "ab",
+        "rows": 10
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "a",
+        "ab  ",
+        "b"
+      ],
+      "rows": 20
+    }
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "error": {
+      "code": "invalid_histogram"
+    }
+  }
+}

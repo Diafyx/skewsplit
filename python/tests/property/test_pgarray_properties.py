@@ -21,7 +21,7 @@ SPECIAL = set('{},"\\ \t\n\r\v\f')
 TYPES = [("int2", None), ("int4", None), ("int8", None), ("numeric", 2), ("numeric", 0)]
 TYPES += [("numeric", None)]
 TYPES += [("date", None), ("timestamp", None), ("timestamptz", None), ("uuid", None)]
-TYPES += [("float4", None), ("float8", None), ("text", None)]
+TYPES += [("float4", None), ("float8", None), ("text", None), ("bpchar", None)]
 
 
 def quote(item: str | None) -> str:
@@ -69,12 +69,18 @@ def test_any_text_reads_or_is_invalid_array(text: str) -> None:
 def test_printed_values_read_back_in_output_form(data: st.DataObject) -> None:
     type_name, scale = data.draw(st.sampled_from(TYPES))
     codec = codec_for(type_name, scale)
-    if type_name == "text":
+    padding = ""
+    if type_name in {"text", "bpchar"}:
         values = st.text(st.characters(exclude_categories=["Cs"], exclude_characters="\0"))
+        if type_name == "bpchar":
+            # char(n) pads its values, and bpchar reads them without the padding.
+            values = values.map(lambda text: text.rstrip(" "))
+            padding = "  "
     else:
         values = st.integers(codec.min_ordinal, codec.max_ordinal).map(codec.text)
     texts = data.draw(st.lists(values, max_size=MAX_ITEMS))
-    assert parse_values(array_out(list(texts), data.draw(LOWER)), codec) == texts
+    printed = array_out([text + padding for text in texts], data.draw(LOWER))
+    assert parse_values(printed, codec) == texts
 
 
 @given(st.sampled_from(TYPES), st.text() | NEAR_ARRAYS)

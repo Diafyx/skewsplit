@@ -15,7 +15,7 @@
     }
   },
   "expected": {
-    "spec_version": "1.5",
+    "spec_version": "1.6",
     "column": "big",
     "type": "numeric",
     "requested_partitions": 2,

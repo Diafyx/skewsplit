@@ -480,6 +480,40 @@ def test_messages_quote_and_shorten_a_text() -> None:
     assert [codec.shown(0), codec.shown(1)] == [r"'a\nb'", "'" + "x" * 40 + "'..."]
 
 
+def test_a_bpchar_value_is_its_text_without_trailing_spaces() -> None:
+    # Spec section 2, the bpchar example: a sorts before a followed by a tab,
+    # though as text "a " sorts after it.
+    codec = codec_for("bpchar", None).for_values(["b ", "a\t", "a ", "  "])
+    assert (codec.type_name, codec.min_ordinal, codec.max_ordinal) == ("bpchar", 0, 3)
+    assert [codec.text(ordinal) for ordinal in range(4)] == ["", "a", "a\t", "b"]
+    texts = ("", "   ", "a", "a  ", "a\t", "a\t ", "b")
+    assert [codec.parse(text) for text in texts] == [0, 0, 1, 1, 2, 2, 3]
+    assert codec.literal(1) == "'a'"
+    # Only U+0020 counts: a tab or a no-break space at the end stays.
+    assert codec.canonical("x \t  ") == "x \t"
+    assert codec.canonical("x" + chr(0xA0) + " ") == "x" + chr(0xA0)
+
+
+def test_a_bpchar_outside_the_input_is_out_of_range() -> None:
+    codec = codec_for("bpchar", None).for_values(["a"])
+    with pytest.raises(SpecError) as caught:
+        codec.parse("b  ")
+    assert caught.value.code == "value_out_of_range"
+    assert caught.value.message == "'b  ' is not among the 1 distinct texts of the input"
+
+
+def test_bpchar_with_a_nul_is_invalid() -> None:
+    codec = codec_for("bpchar", None)
+    for read in (codec.parse, codec.canonical, lambda text: codec.for_values([text])):
+        with pytest.raises(SpecError) as caught:
+            read("a" + chr(0) + " ")
+        assert caught.value.code == "invalid_value"
+        assert caught.value.message == (
+            "'a\\x00 ' is not a valid bpchar value: expected text without U+0000 or an"
+            " unpaired surrogate"
+        )
+
+
 def test_numeric_scale_limits_are_supported() -> None:
     assert codec_for("numeric", 0).text(5) == "5"
     assert codec_for("numeric", 1000).text(-1) == "-0." + "0" * 999 + "1"

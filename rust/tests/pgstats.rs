@@ -130,7 +130,7 @@ fn checks_after_the_shape_in_python_s_order() {
         error(&stats(r#"{"type": "jsonb", "reltuples": []}"#)),
         (
             ErrorCode::UnsupportedType,
-            "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, numeric".to_owned()
+            "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, bpchar, numeric".to_owned()
         )
     );
     assert_eq!(

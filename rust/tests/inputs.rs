@@ -343,7 +343,7 @@ fn messages_are_python_s() {
                 ("type", Some(r#""jsonb""#)),
                 ("scale", Some("123456789012345678901234567890")),
             ],
-            "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, numeric",
+            "type 'jsonb' is not supported; expected one of int2, int4, int8, date, timestamp, timestamptz, uuid, float4, float8, text, bpchar, numeric",
         ),
         (
             &[

@@ -1,0 +1,92 @@
+{
+  "description": "The input of bpchar.json with every value padded with three spaces, as PostgreSQL prints char(5). A bpchar value is its text without its trailing spaces, so the plan is exactly that of bpchar.json, and no value in it has trailing spaces.",
+  "input": {
+    "column": "country",
+    "type": "bpchar",
+    "partitions": 4,
+    "null_rows": 20,
+    "mcv": [
+      {
+        "value": "GB   ",
+        "rows": 300
+      }
+    ],
+    "histogram": {
+      "bounds": [
+        "AT   ",
+        "DE   ",
+        "FR   ",
+        "IT   ",
+        "US   "
+      ],
+      "rows": 800
+    }
+  },
+  "expected": {
+    "spec_version": "1.6",
+    "column": "country",
+    "type": "bpchar",
+    "requested_partitions": 4,
+    "planned_partitions": 4,
+    "rows": {
+      "total": 1120,
+      "null": 20,
+      "non_null": 1100
+    },
+    "predicates": [
+      {
+        "kind": "null",
+        "sql": "\"country\" IS NULL",
+        "estimated_rows": 20
+      },
+      {
+        "kind": "range",
+        "lower": null,
+        "upper": {
+          "op": "<",
+          "value": "DE"
+        },
+        "sql": "\"country\" < 'DE'",
+        "estimated_rows": 200
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">=",
+          "value": "DE"
+        },
+        "upper": {
+          "op": "<",
+          "value": "GB"
+        },
+        "sql": "\"country\" >= 'DE' AND \"country\" < 'GB'",
+        "estimated_rows": 300
+      },
+      {
+        "kind": "value",
+        "value": "GB",
+        "sql": "\"country\" = 'GB'",
+        "estimated_rows": 300
+      },
+      {
+        "kind": "range",
+        "lower": {
+          "op": ">",
+          "value": "GB"
+        },
+        "upper": null,
+        "sql": "\"country\" > 'GB'",
+        "estimated_rows": 300
+      }
+    ],
+    "skew_score": 1.071,
+    "warnings": [
+      {
+        "code": "dominant_value",
+        "value": "GB",
+        "rows": 300
+      }
+    ],
+    "source": null
+  }
+}

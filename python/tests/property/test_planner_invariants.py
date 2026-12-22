@@ -34,6 +34,7 @@ TYPES = (
     "float4",
     "float8",
     "text",
+    "bpchar",
 )
 # The text values of the inputs, and the texts between them that an input may
 # leave out: the empty text, shared prefixes, quotes, backslashes, and
@@ -49,7 +50,7 @@ COLUMNS = ("c", "customer_id", 'a"b', "Order Id", "select")
 
 
 def codec_of(type_name: str, scale: int | None) -> Codec:
-    """The type's codec; for text, one that knows every text of TEXTS, not only the input's."""
+    """The type's codec; for text and bpchar, one that knows every text of TEXTS."""
     return codec_for(type_name, scale).for_values(TEXTS)
 
 
@@ -79,15 +80,21 @@ def inputs(draw: st.DrawFn, types: tuple[str, ...] = TYPES) -> dict[str, Any]:
     data: dict[str, Any] = {"column": draw(st.sampled_from(COLUMNS)), "type": type_name}
     if scale is not None:
         data["scale"] = scale
-    if type_name == "text" and draw(st.booleans()):
+    if type_name in {"text", "bpchar"} and draw(st.booleans()):
         data["collate"] = "C"
+
+    def written(ordinal: int) -> str:
+        """The value's text, with spaces after a bpchar value, as char(n) pads it."""
+        padding = draw(st.sampled_from(["", " ", "   "])) if type_name == "bpchar" else ""
+        return codec.text(ordinal) + padding
+
     data.update(
         {
             "partitions": draw(st.one_of(st.integers(1, 12), st.integers(1, 200))),
             "null_rows": draw(st.one_of(st.just(0), st.integers(0, 10**6))),
-            "mcv": [{"value": codec.text(v), "rows": draw(rows)} for v in values],
+            "mcv": [{"value": written(v), "rows": draw(rows)} for v in values],
             "histogram": {
-                "bounds": [codec.text(b) for b in bounds],
+                "bounds": [written(b) for b in bounds],
                 "rows": draw(st.one_of(st.integers(0, 100), st.integers(0, 10**12))),
             }
             if bounds
@@ -211,6 +218,54 @@ def test_every_text_matches_one_predicate_whatever_the_settings(
             for text in hits:
                 hits[text] += all(OPERATORS[op](text.encode(), v.encode()) for op, v in tests)
         assert set(hits.values()) <= {1}, hits
+
+
+# char(n) values with spaces, tabs (below the space), quotes and backslashes,
+# inside and at the end, so that padding meets the characters below the space.
+BPCHAR_TEXTS = st.text(alphabet="ab \t'\\", max_size=5)
+
+
+def bpchar_value(text: str) -> bytes:
+    """A char(n) value as PostgreSQL compares it in the C collation: without trailing spaces."""
+    return text.rstrip(" ").encode()
+
+
+def matches_bytes(predicate: Predicate, value: bytes) -> bool:
+    """Whether a value matches a predicate, read from its structure, comparing bytes."""
+    if predicate.kind == "value":
+        assert predicate.value is not None
+        return value == predicate.value.encode()
+    tests = [(b.op, b.value) for b in (predicate.lower, predicate.upper) if b is not None]
+    return all(OPERATORS[op](value, bound.encode()) for op, bound in tests)
+
+
+@given(
+    st.dictionaries(BPCHAR_TEXTS, st.integers(1, 1000), max_size=12),
+    st.lists(BPCHAR_TEXTS, max_size=8),
+    st.integers(1, 12),
+)
+def test_every_bpchar_matches_one_predicate_as_postgresql_compares(
+    counts: dict[str, int], others: list[str], partitions: int
+) -> None:
+    """Compare as char(n) does, without trailing spaces, also for values the input lacks."""
+    # One padded text for each value: the input holds each value once.
+    texts = sorted({bpchar_value(t): t for t in counts}.values(), key=bpchar_value)
+    bounds = texts[::2] if len(texts) > 2 else []
+    data: dict[str, Any] = {"column": "c", "type": "bpchar", "partitions": partitions}
+    data["null_rows"] = 0
+    data["mcv"] = [{"value": t, "rows": counts[t]} for t in texts if t not in bounds]
+    data["histogram"] = {"bounds": bounds, "rows": 100} if bounds else None
+    result = plan(data)
+    values = {bpchar_value(t) for t in texts}
+    for predicate in result.parts[1:]:
+        boundaries = [b.value for b in (predicate.lower, predicate.upper) if b is not None]
+        for boundary in boundaries + ([predicate.value] if predicate.value is not None else []):
+            # Every boundary is a value of the input, written without trailing spaces.
+            assert boundary.encode() in values
+            assert not boundary.endswith(" ")
+    for text in [*texts, *others]:
+        hits = [p.sql for p in result.parts[1:] if matches_bytes(p, bpchar_value(text))]
+        assert len(hits) == 1, (text, hits)
 
 
 def numeral(negative: bool, whole: int, fraction: str) -> str:  # noqa: FBT001 -- a strategy's tuple

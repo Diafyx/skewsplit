@@ -39,7 +39,8 @@ plan = postgres.plan(dsn, "public.orders", "customer_id", 16, strategy="sample",
 ```
 
 For a column of another type, such as `boolean` or `jsonb`, `method="hash"` plans
-hash predicates; every partition then reads the whole table.
+hash predicates; every partition then reads the whole table. A column of a
+domain is planned as the domain's base type.
 
 A `text`, `varchar` or `char(n)` column is split in byte order, a `char(n)`
 value without its trailing spaces, as PostgreSQL compares it. Unless its

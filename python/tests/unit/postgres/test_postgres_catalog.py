@@ -90,6 +90,7 @@ def catalog_row(  # noqa: PLR0913 -- one keyword per column of the query
     type_oid: int | None = 23,
     typmod: int = -1,
     sql_type: str = "integer",
+    base_type: str | None = None,
     can_read: bool | None = True,
     rls_active: bool = False,
     encoding: str = "UTF8",
@@ -105,6 +106,8 @@ def catalog_row(  # noqa: PLR0913 -- one keyword per column of the query
         type_oid,
         typmod,
         sql_type,
+        # A column of a domain has the domain's name, then its base type's.
+        sql_type if base_type is None else base_type,
         can_read,
         encoding,
         *collation,
@@ -175,6 +178,8 @@ def test_find_column() -> None:
     [(query, params)] = fake.queries
     assert "to_regclass(%(table)s)" in query
     assert "a.attname = %(column)s" in query
+    assert "WITH RECURSIVE" in query
+    assert "typbasetype" in query
     assert params == {"table": 'sales."Orders"', "column": "id"}
     assert (fake.transactions, fake.closed_cursors) == (1, 1)
 
@@ -266,6 +271,68 @@ def test_an_unsupported_type(type_oid: int, typmod: int, sql_type: str) -> None:
         " bigint, real, double precision, numeric, date, timestamp, timestamp with time zone,"
         " uuid, and text, character varying and character in a UTF-8 database"
     )
+
+
+# Domains: the query gives the base type and its modifier, and the domain's name.
+
+
+@pytest.mark.parametrize(
+    ("type_oid", "typmod", "base_type", "expected"),
+    [
+        (20, -1, "bigint", ("int8", None)),
+        (1700, numeric_typmod(12, 2), "numeric(12,2)", ("numeric", 2)),
+        (1700, -1, "numeric", ("numeric", None)),
+        (1043, 64, "character varying(60)", ("text", None)),
+        (1042, 7, "character(3)", ("bpchar", None)),
+    ],
+)
+def test_a_domain_is_split_as_its_base_type(
+    type_oid: int, typmod: int, base_type: str, expected: tuple[str, int | None]
+) -> None:
+    row = catalog_row(type_oid=type_oid, typmod=typmod, sql_type="sales.code", base_type=base_type)
+    found = find_column(connect(row)[1], 'sales."Orders"', "id")
+    assert (found.type_name, found.scale, found.splittable) == (*expected, True)
+    # The spec input names the base type, never the domain.
+    assert found.input_fields()["type"] == expected[0]
+    hashed = find_column(connect(row)[1], 'sales."Orders"', "id", any_type=True)
+    assert (hashed.type_name, hashed.scale) == expected
+
+
+def test_a_domain_over_text_keeps_its_collation() -> None:
+    row = catalog_row(
+        type_oid=25,
+        sql_type="sales.label",
+        base_type="text",
+        collation=("i", "en", "en-x-icu"),
+    )
+    found = find_column(connect(row)[1], 'sales."Orders"', "id")
+    assert (found.type_name, found.collation) == ("text", "en-x-icu")
+    assert found.expression.as_string(None) == '"id" COLLATE "C"'
+
+
+def test_a_domain_over_an_unsupported_type_names_both() -> None:
+    row = catalog_row(type_oid=16, sql_type="sales.flag", base_type="boolean")
+    error = error_of(row)
+    assert error.code == "unsupported_type"
+    assert error.message.startswith(
+        "column 'id' of sales.\"Orders\" is sales.flag, a domain over boolean; skewsplit splits"
+    )
+    # Hash predicates keep the name the column was declared with.
+    found = find_column(connect(row)[1], 'sales."Orders"', "id", any_type=True)
+    assert (found.type_name, found.scale, found.splittable) == ("sales.flag", None, False)
+
+
+def test_a_domain_over_text_in_another_encoding_names_both() -> None:
+    row = catalog_row(
+        type_oid=25,
+        sql_type="sales.label",
+        base_type="text",
+        encoding="LATIN1",
+        collation=("c", "en_US", None),
+    )
+    error = error_of(row)
+    assert error.code == "unsupported_type"
+    assert "is sales.label, a domain over text; skewsplit splits" in error.message
 
 
 def test_a_numeric_without_a_declared_scale_is_split_without_one() -> None:

@@ -93,6 +93,7 @@ FIND_COLUMN_ROW = (
     23,
     -1,
     "integer",
+    "integer",
     True,
     "UTF8",
     None,

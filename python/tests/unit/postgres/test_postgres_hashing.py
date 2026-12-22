@@ -83,6 +83,7 @@ FIND_COLUMN_ROW = (
     16,
     -1,
     "boolean",
+    "boolean",
     True,
     "UTF8",
     None,

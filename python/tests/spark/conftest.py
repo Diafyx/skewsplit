@@ -90,6 +90,10 @@ def spark(jdbc_jar: str) -> Iterator[Any]:
         .config("spark.jars", jdbc_jar)
         .config("spark.ui.enabled", "false")
         .config("spark.sql.shuffle.partitions", "2")
+        # The JDBC driver gives each session the JVM's time zone: not UTC, and
+        # half an hour off any whole hour, so a timestamptz literal must name
+        # its offset to read the rows it should.
+        .config("spark.driver.extraJavaOptions", "-Duser.timezone=Asia/Kolkata")
         .getOrCreate()
     )
     try:

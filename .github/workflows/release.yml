@@ -80,6 +80,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write # only for ci.yml's pr-size job, skipped here
+      actions: read # ci.yml's ci-gate lists the run's jobs, to excuse macOS jobs with no runner
     # zizmor prefers the $/ form, which actionlint 1.7.12 cannot parse yet. A
     # job-level call is resolved from the running commit, not from a checkout,
     # so ./ loads nothing a step could have written.

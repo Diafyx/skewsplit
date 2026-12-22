@@ -385,10 +385,15 @@ jobs:
           path: reports/junit-spark-e2e.xml
           retention-days: 7
 
+  # Also runs when py-unit was abandoned or cancelled rather than failed, as
+  # when a macOS leg got no runner (ci-gate excuses that). It then combines the
+  # data of the legs that ran: Linux and Windows test every Python macOS does.
   coverage:
     name: coverage
     needs: [changes, py-unit]
-    if: needs.changes.outputs.coverage == 'true'
+    if: >-
+      ${{ !cancelled() && needs.changes.outputs.coverage == 'true'
+      && needs.py-unit.result != 'failure' && needs.py-unit.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -687,14 +692,42 @@ jobs:
 
   # The single required check. It passes only if every job succeeded or was
   # skipped because `changes` did not select it.
+  #
+  # GitHub often has no macOS runner free: such a job waits, then ends
+  # cancelled with no step run, and its matrix job reports "abandoned". The
+  # excuse step lists this run attempt's jobs and counts such a job as skipped
+  # when every leg that did not succeed is a macOS leg that never started. A
+  # leg that started and failed, or timed out, still fails the gate, and so
+  # does any Linux or Windows leg. Each excused leg shows as a warning.
+  # The step is skipped in a cancelled run, where every queued job looks the
+  # same. In nightly.yml and release.yml, which call this workflow, the jobs
+  # are named "<caller> / <job>", and the caller grants actions: read.
   ci-gate:
     name: ci-gate
     if: always()
     needs: [changes, lint, py-unit, py-lowest, py-integration, spark-e2e, coverage, packaging, docs, conformance, rust, pr-size]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # lists this run attempt's jobs, to find macOS legs that never started
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: excuse
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          NEEDS: ${{ toJSON(needs) }}
+          ALLOWED_SKIPS: ${{ needs.changes.outputs.allowed-skips }}
+        run: |
+          gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[]' > "$RUNNER_TEMP/jobs.json"
+          python3 scripts/excuse_no_runner.py --needs "$NEEDS" --allowed-skips "$ALLOWED_SKIPS" --jobs "$RUNNER_TEMP/jobs.json"
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
-          jobs: ${{ toJSON(needs) }}
-          allowed-skips: ${{ needs.changes.outputs.allowed-skips }}
+          jobs: ${{ steps.excuse.outputs.jobs || toJSON(needs) }}
+          allowed-skips: ${{ steps.excuse.outputs.allowed-skips || needs.changes.outputs.allowed-skips }}

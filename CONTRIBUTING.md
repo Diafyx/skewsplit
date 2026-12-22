@@ -251,6 +251,15 @@ files run everything, and so does the `ci:full` label (re-run the workflow
 after adding it). A guard fails if any tracked file matches no group, and the
 single required check, `ci-gate`, passes only if every selected job passed.
 
+One exception: GitHub often has no macOS runner free. A macOS job that gets
+none waits in the queue, then ends cancelled without running a single step.
+`ci-gate` lists the run's jobs (`scripts/excuse_no_runner.py`) and counts such
+a job as skipped, if every leg of its matrix that did not succeed is a macOS
+leg that never started. It names each excused leg in a warning and in the job
+summary. A macOS leg that started and failed, or was cancelled after a step
+ran (a timeout, say), still fails the gate, and so does any Linux or Windows
+leg. To test on macOS after all, re-run the failed jobs.
+
 ## Labels
 
 Labels are defined in `.github/labels.yml` and synced by a workflow; nobody
@@ -339,6 +348,8 @@ The table is in the [README](README.md#supported-versions). The policy:
 - A pull request that changes support updates the tables in `README.md` and
   `SECURITY.md` together. A test checks that they match.
 - The `py-unit` job tests every Python on Linux and Windows, and only the
-  oldest and the newest on macOS, where GitHub often has no runner free. A
-  pull request that adds or drops a Python updates the `exclude` list of that
-  job too. A test checks that macOS runs exactly those two.
+  oldest and the newest on macOS, where GitHub often has no runner free (and
+  `ci-gate` excuses a macOS job that never got one: see
+  [How CI selects jobs](#how-ci-selects-jobs)). A pull request that adds or
+  drops a Python updates the `exclude` list of that job too. A test checks
+  that macOS runs exactly those two.

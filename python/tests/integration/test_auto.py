@@ -144,24 +144,45 @@ def test_a_partitioned_table_is_sampled_since_its_changes_are_not_counted(
 
 
 def test_a_column_ranges_cannot_split_gets_hash_predicates(conn: psycopg.Connection[Any]) -> None:
-    filled(conn, "auto_char", "character(4)")
-    analyzed(conn, "auto_char")
-    result = plan(conn, "auto_char", "v", 4, strategy="auto")
+    filled(conn, "auto_name", "name")
+    analyzed(conn, "auto_name")
+    result = plan(conn, "auto_name", "v", 4, strategy="auto")
     assert choice(result) == ("hash", "unsupported_type")
     source: Any = result.source
     assert source["statistics"] == "count"
     assert [part.kind for part in result.parts[1:]] == ["hash"] * 4
     assert result.report.splitlines()[1] == (
-        "strategy hash, chosen by auto: ranges cannot split character(4), so hash predicates"
+        "strategy hash, chosen by auto: ranges cannot split name, so hash predicates"
         " split it; each partition reads the whole table"
     )
-    found = verify(conn, "auto_char", "v", result.predicates, counts=True)
+    found = verify(conn, "auto_name", "v", result.predicates, counts=True)
     assert found.ok
     assert found.total_rows == 1000
 
 
-def test_ranges_asked_for_on_a_char_column_are_an_error(conn: psycopg.Connection[Any]) -> None:
-    filled(conn, "auto_ranges", "character(4)")
+@pytest.mark.parametrize(
+    ("table", "sql_type", "chosen"),
+    [
+        ("auto_char", 'character(4) COLLATE "C"', ("statistics", "statistics_fresh")),
+        ("auto_char_icu", 'character(4) COLLATE "en-x-icu"', ("sample", "collation_not_bytes")),
+    ],
+)
+def test_a_char_column_gets_ranges(
+    conn: psycopg.Connection[Any], table: str, sql_type: str, chosen: tuple[str, str]
+) -> None:
+    filled(conn, table, sql_type)
+    analyzed(conn, table)
+    result = plan(conn, table, "v", 4, strategy="auto")
+    assert choice(result) == chosen
+    assert result.type_name == "bpchar"
+    assert [part.kind for part in result.parts[1:]] == ["range"] * 4
+    found = verify(conn, table, "v", result.predicates, counts=True)
+    assert found.ok
+    assert found.total_rows == 1000
+
+
+def test_ranges_asked_for_on_a_name_column_are_an_error(conn: psycopg.Connection[Any]) -> None:
+    filled(conn, "auto_ranges", "name")
     for call in (
         lambda: plan(conn, "auto_ranges", "v", 4, method="range", strategy="auto"),
         lambda: distribution(conn, "auto_ranges", "v", strategy="auto"),

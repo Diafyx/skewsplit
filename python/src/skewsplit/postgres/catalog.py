@@ -41,10 +41,16 @@ _TYPES: Final = {
     701: "float8",
     25: "text",
     1043: "text",  # varchar, with or without a length
+    1042: "bpchar",  # char(n), and bpchar without a length
 }
+# The spec types whose order depends on the column's collation. Ranges split
+# them only in a UTF-8 database: in another encoding, the order of the bytes
+# is not that of the code points.
+_COLLATABLE: Final = frozenset({"text", "bpchar"})
 _SUPPORTED: Final = (
     "smallint, integer, bigint, real, double precision, numeric, date, timestamp,"
-    " timestamp with time zone, uuid, and text and character varying in a UTF-8 database"
+    " timestamp with time zone, uuid, and text, character varying and character in a UTF-8"
+    " database"
 )
 # pg_stats has rows for these kinds of relation only.
 _TABLE_KINDS: Final = frozenset("rpmf")
@@ -104,7 +110,8 @@ WHERE c.oid = %(relid)s::oid
 
 # Whether an index can serve comparisons of the column with COLLATE "C": a
 # valid B-tree index of the whole table whose first column is this one in
-# exactly that collation. An index in another collation cannot, even one that
+# exactly that collation, with the operator family of the column's type
+# (text_ops or bpchar_ops). An index in another collation cannot, even one that
 # sorts the same way, and nor can text_pattern_ops, which has other operators.
 _BYTE_ORDER_INDEX: Final = """
 SELECT EXISTS (
@@ -115,7 +122,7 @@ SELECT EXISTS (
   JOIN pg_catalog.pg_am m ON m.oid = f.opfmethod
   WHERE i.indrelid = %(relid)s::oid AND a.attname = %(column)s
     AND i.indisvalid AND i.indpred IS NULL
-    AND m.amname = 'btree' AND f.opfname = 'text_ops'
+    AND m.amname = 'btree' AND f.opfname = %(family)s
     AND i.indcollation[0] = 'pg_catalog."C"'::regcollation
 )
 """
@@ -151,10 +158,10 @@ class Column:
         relid: The table's OID.
         splittable: Whether ranges can split the column's type (spec section
             2). Only ``find_column(..., any_type=True)`` finds one that cannot.
-        collation: For a ``text`` column that does not sort by bytes (spec
-            section 2), the name of its collation, or the locale of the
-            database's default; otherwise ``None``. Ranges then compare the
-            column with ``COLLATE "C"``.
+        collation: For a ``text`` or ``bpchar`` column that does not sort
+            by bytes (spec section 2), the name of its collation, or the
+            locale of the database's default; otherwise ``None``. Ranges then
+            compare the column with ``COLLATE "C"``.
     """
 
     schema: str
@@ -235,8 +242,8 @@ def find_column(
     if type_oid is None:
         _fail("column_not_found", f"{qualified} has no column {column!r}")
     spec_type = column_type(type_oid, typmod)
-    is_text = spec_type == ("text", None)
-    if is_text and encoding != "UTF8":
+    collatable = spec_type is not None and spec_type[0] in _COLLATABLE
+    if collatable and encoding != "UTF8":
         # In another encoding, the order of the bytes is not that of the code points.
         spec_type = None
     splittable = spec_type is not None
@@ -260,7 +267,7 @@ def find_column(
             " so pg_stats hides its statistics",
         )
     type_name, scale = spec_type
-    by_bytes = not (is_text and splittable) or sorts_by_bytes(provider, locale)
+    by_bytes = not (collatable and splittable) or sorts_by_bytes(provider, locale)
     return Column(
         schema=schema,
         table=relname,
@@ -299,7 +306,9 @@ def index_warnings(conn: psycopg.Connection[Any], column: Column) -> list[dict[s
     """
     if column.collation is None:
         return []
-    row = _fetch(conn, _BYTE_ORDER_INDEX, {"relid": column.relid, "column": column.name})
+    # A char(n) column's B-tree indexes compare with bpchar_ops, a text one's with text_ops.
+    params = {"relid": column.relid, "column": column.name, "family": f"{column.type_name}_ops"}
+    row = _fetch(conn, _BYTE_ORDER_INDEX, params)
     if row == (True,):
         return []
     indexed = column.expression.as_string(None)

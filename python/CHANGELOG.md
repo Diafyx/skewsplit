@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/Diafyx/skewsplit/compare/python-v0.4.0...python-v0.5.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* **spec:** in the Rust crate, skewsplit::codecs::TYPE_NAMES is now [&str; 12], with bpchar, where it was [&str; 11]. Code that names the array's length must change it, or use a slice. The Python API has no breaking change.
+
+### Features
+
+* **postgres:** plan char(n) columns as ranges ([#204](https://github.com/Diafyx/skewsplit/issues/204)) ([c60a2bc](https://github.com/Diafyx/skewsplit/commit/c60a2bcd09c75a4880d573f3abd725d94c45e21b)), closes [#200](https://github.com/Diafyx/skewsplit/issues/200)
+* **postgres:** plan numeric columns without a declared scale as ranges ([#198](https://github.com/Diafyx/skewsplit/issues/198)) ([88e0c4c](https://github.com/Diafyx/skewsplit/commit/88e0c4c97c3d2944051e2ea593c110fd73fffbc3)), closes [#193](https://github.com/Diafyx/skewsplit/issues/193)
+* **spec:** split char(n) columns into ranges (spec 1.6) ([#202](https://github.com/Diafyx/skewsplit/issues/202)) ([d2a3806](https://github.com/Diafyx/skewsplit/commit/d2a380609050e2be4dc077d45b3a859160885ad4)), closes [#199](https://github.com/Diafyx/skewsplit/issues/199)
+* **spec:** split numeric columns without a declared scale (spec 1.5) ([#195](https://github.com/Diafyx/skewsplit/issues/195)) ([e3173b4](https://github.com/Diafyx/skewsplit/commit/e3173b4be15fe38b68f03c0d887b3ec21230cc06))
+
 ## [0.4.0](https://github.com/Diafyx/skewsplit/compare/python-v0.3.0...python-v0.4.0) (2026-12-20)
 
 

@@ -49,6 +49,10 @@ def relid(conn: psycopg.Connection[Any], table: str) -> int:
         ("c_float", "float8", None),
         ("c_text", "text", None),
         ("c_char", "bpchar", None),
+        # A domain is its base type, with the modifier of the innermost domain.
+        ("c_domain", "int4", None),
+        ("c_domain_numeric", "numeric", 2),
+        ("c_domain_nested", "numeric", 2),
         ("Mixed Case", "int4", None),
     ],
 )
@@ -77,7 +81,7 @@ def test_every_supported_type(
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),
         ("c_array", "integer[]"),
-        ("c_domain", "{schema}.positive"),
+        ("c_domain_boolean", "{schema}.flag, a domain over boolean"),
     ],
 )
 def test_unsupported_types(
@@ -96,7 +100,7 @@ def test_unsupported_types(
         ("c_boolean", "boolean"),
         ("c_time", "time without time zone"),
         ("c_array", "integer[]"),
-        ("c_domain", "{schema}.positive"),
+        ("c_domain_boolean", "{schema}.flag"),
     ],
 )
 def test_any_type_keeps_the_database_name(

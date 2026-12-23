@@ -27,6 +27,9 @@ CREATE SCHEMA {hidden};
 CREATE ROLE {role} NOLOGIN;
 GRANT USAGE ON SCHEMA {schema} TO {role};
 CREATE DOMAIN {schema}.positive AS integer CHECK (VALUE > 0);
+CREATE DOMAIN {schema}.amount AS numeric(12, 2);
+CREATE DOMAIN {schema}.price AS {schema}.amount;
+CREATE DOMAIN {schema}.flag AS boolean;
 CREATE TABLE {schema}.types (
   c_int2 smallint,
   c_int4 integer,
@@ -50,6 +53,9 @@ CREATE TABLE {schema}.types (
   c_time time,
   c_array integer[],
   c_domain {schema}.positive,
+  c_domain_numeric {schema}.amount,
+  c_domain_nested {schema}.price,
+  c_domain_boolean {schema}.flag,
   "Mixed Case" integer
 );
 CREATE TABLE {schema}."Order Lines" (id integer);

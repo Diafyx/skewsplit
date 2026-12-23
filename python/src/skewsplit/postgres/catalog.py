@@ -73,6 +73,13 @@ _SCALE_SIGN: Final = 0x400
 _BAD_NAME: Final = frozenset({"42602", "42601", "0A000"})
 _INSUFFICIENT_PRIVILEGE: Final = "42501"
 
+# The type of a column of a domain is its base type, with the domain's type
+# modifier, such as numeric(12, 2): the column's own is always -1. A domain can
+# be over another domain, so the subquery b follows typbasetype down to a type
+# that is not a domain, as PostgreSQL's getBaseTypeAndTypmod does. Only the
+# innermost domain can hold a modifier. The column's attcollation already holds
+# the domain's collation, unless the column names its own.
+#
 # The last four columns describe the order of a text column: the database's
 # encoding, then the provider, the locale and the name of the column's
 # collation. A column in the default collation has the database's provider and
@@ -82,7 +89,7 @@ _FIND_COLUMN: Final = """
 SELECT c.oid, c.relkind::text, n.nspname, c.relname,
        quote_ident(n.nspname) || '.' || quote_ident(c.relname),
        c.relrowsecurity AND row_security_active(c.oid),
-       a.atttypid, a.atttypmod, format_type(a.atttypid, a.atttypmod),
+       b.typid, b.typmod, format_type(a.atttypid, a.atttypmod), format_type(b.typid, b.typmod),
        has_column_privilege(c.oid, a.attnum, 'SELECT'),
        pg_catalog.pg_encoding_to_char(d.encoding),
        CASE co.collprovider WHEN 'd' THEN d.datlocprovider ELSE co.collprovider END::text,
@@ -97,6 +104,18 @@ JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_catalog.pg_database d ON d.datname = pg_catalog.current_database()
 LEFT JOIN pg_catalog.pg_attribute a
   ON a.attrelid = c.oid AND a.attname = %(column)s AND a.attnum > 0 AND NOT a.attisdropped
+LEFT JOIN LATERAL (
+  WITH RECURSIVE chain(typid, typmod) AS (
+    SELECT a.atttypid, a.atttypmod
+    UNION ALL
+    SELECT t.typbasetype, t.typtypmod
+    FROM chain JOIN pg_catalog.pg_type t ON t.oid = chain.typid
+    WHERE t.typtype = 'd'
+  )
+  SELECT chain.typid, chain.typmod
+  FROM chain JOIN pg_catalog.pg_type t ON t.oid = chain.typid
+  WHERE t.typtype <> 'd'
+) b ON true
 LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
 WHERE c.oid = pg_catalog.to_regclass(%(table)s)
 """
@@ -154,7 +173,9 @@ class Column:
         qualified: The schema-qualified table name, quoted where SQL needs it.
         type_name: The spec type of the column (spec section 2), or for
             ``find_column(..., any_type=True)`` the database's name for another type.
-        scale: The declared scale of a ``numeric``, otherwise ``None``.
+            A column of a domain has the spec type of the domain's base type.
+        scale: The declared scale of a ``numeric``, or of a domain over one,
+            otherwise ``None``.
         relid: The table's OID.
         splittable: Whether ranges can split the column's type (spec section
             2). Only ``find_column(..., any_type=True)`` finds one that cannot.
@@ -223,7 +244,8 @@ def find_column(
             ``partitionColumn``.
         any_type: Accept a column of any type, for hash predicates (spec
             section 16). A type the planner cannot split then keeps the
-            database's name for it, such as ``boolean``, and no scale.
+            database's name for it, such as ``boolean`` or the name of a
+            domain over it, and no scale.
 
     Raises:
         CatalogError: If the table or column does not exist, the column's
@@ -231,8 +253,8 @@ def find_column(
             current role.
     """
     row = _look_up(conn, table, column)
-    relid, kind, schema, relname, qualified, rls_active, type_oid, typmod, sql_type = row[:9]
-    can_read, encoding, provider, locale, collation = row[9:]
+    relid, kind, schema, relname, qualified, rls_active, type_oid, typmod = row[:8]
+    sql_type, base_type, can_read, encoding, provider, locale, collation = row[8:]
     if kind not in _TABLE_KINDS:
         _fail(
             "not_a_table",
@@ -250,9 +272,11 @@ def find_column(
     if spec_type is None and any_type:
         spec_type = (sql_type, None)
     if spec_type is None:
+        # A domain's name alone does not say what it holds.
+        described = sql_type if base_type == sql_type else f"{sql_type}, a domain over {base_type}"
         _fail(
             "unsupported_type",
-            f"column {column!r} of {qualified} is {sql_type}; skewsplit splits {_SUPPORTED}",
+            f"column {column!r} of {qualified} is {described}; skewsplit splits {_SUPPORTED}",
         )
     if not can_read:
         _fail(

@@ -485,7 +485,13 @@ collation.
   `numeric` without a declared scale, the planner takes the most digits after
   the point among the values it reads; when values are too large for that, it
   splits them by their order alone, as for `text`
-  ([ADR 0009](docs/adr/0009-numeric-without-scale.md)). Any other type, such
+  ([ADR 0009](docs/adr/0009-numeric-without-scale.md)). A column of a domain,
+  such as `CREATE DOMAIN order_id AS bigint`, is split as the domain's base
+  type, also through a domain over another domain: with the domain's
+  `numeric` scale or `char(n)` length, and with its collation unless the
+  column has a `COLLATE` of its own. The plan names the base type, such as
+  `int8`, and its predicates compare the column as that type, so a `CHECK`
+  constraint on the domain changes nothing. Any other type, such
   as `citext`, `name` or `boolean`, is the error `unsupported_type`, unless you
   plan hash predicates with `--method hash`, which work on any type.
 - **Floats.** `NaN`, `Infinity` and `-Infinity` are left out of the estimates,

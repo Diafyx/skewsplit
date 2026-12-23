@@ -102,6 +102,7 @@ FIND_COLUMN_ROW = (
     23,
     -1,
     "integer",
+    "integer",
     True,
     "UTF8",
     None,
@@ -400,7 +401,7 @@ def test_the_module_reads_its_resolution_when_called(monkeypatch: pytest.MonkeyP
 
 def text_row(type_oid: int, sql_type: str) -> tuple[object, ...]:
     return (
-        *(16384, "r", "sales", "Orders", QUALIFIED, False, type_oid, -1, sql_type, True),
+        *(16384, "r", "sales", "Orders", QUALIFIED, False, type_oid, -1, sql_type, sql_type, True),
         *("UTF8", "c", "en_US.utf8", None),
     )
 
